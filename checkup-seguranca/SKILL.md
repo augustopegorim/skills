@@ -137,6 +137,7 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **P7** Rotas antigas, de teste e de debug removidas ou protegidas.
 - [ ] **P8** Exportações, relatórios, buscas e listagens respeitam o mesmo filtro de permissão das telas (vazamento clássico).
 - [ ] **P9** Mudanças de permissão e ações de admin ficam registradas (quem, quando, o quê).
+- [ ] **P10** Respostas de API enxutas: cada rota devolve só os campos que a tela usa (nada de `SELECT *` / objeto inteiro do banco). Nunca saem hash de senha, segredo/código 2FA, token, chave de API, custo/lucro nem dado de outro usuário. Conferir lista, detalhe, busca, exportação e a resposta de criar/editar. Teste: chamar a rota com usuário comum e procurar `senha`, `hash`, `token`, `secret`, `custo`, `lucro` no JSON.
 
 ## 11. Isolamento de dados (RLS / multi-empresa)
 - [ ] **R1** Postgres/Supabase: RLS **ativado e forçado** (`ENABLE` + `FORCE ROW LEVEL SECURITY`) em toda tabela com dado de cliente; política para cada operação (SELECT/INSERT/UPDATE/DELETE); teste com dois usuários.
@@ -250,6 +251,7 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 ## 23. Privacidade (LGPD)
 - [ ] **G1** Coleta só o necessário; base legal anotada para cada dado pessoal.
 - [ ] **G2** Dados sensíveis (documentos, saúde, biometria, senhas de clientes, credenciais de rede) criptografados no banco.
+- [ ] **G2b** Criptografia em repouso bem feita: algoritmo moderno (AES-256-GCM ou equivalente, IV novo a cada gravação); a **chave fica fora do banco e do backup** (variável de ambiente/arquivo próprio com `chmod 600`), com forma de trocar (K-7); abrir o arquivo do banco e conferir que o campo sensível não aparece em texto legível.
 - [ ] **G3** Titular consegue pedir acesso, correção, exportação e exclusão; exclusão apaga também arquivos e (no prazo) backups.
 - [ ] **G4** Aviso de privacidade e termos; registro de consentimento quando a base for consentimento.
 - [ ] **G5** Acesso a dados pessoais registrado; plano para comunicar vazamento (ANPD/titulares).
