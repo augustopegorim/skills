@@ -17,13 +17,17 @@ Foi escrita para o Claude seguir sozinho, gastando poucos tokens. Serve para qua
 2. **Primeiro a varredura automática (seção 1)** — se `gitleaks`/`govulncheck` não estiverem instalados, o resultado diz isso: instale (`go install github.com/zricethezav/gitleaks/v8@latest`, `go install golang.org/x/vuln/cmd/govulncheck@latest`) em vez de pular. Agentes Go de Windows: `GOOS=windows govulncheck ./...`, num único comando. Ela aponta os arquivos suspeitos;
    leia **só** as linhas apontadas (com offset/limit), nunca o projeto inteiro.
 3. **Depois os testes externos (seção 2)**, se o app estiver no ar, **e o passeio por todas as rotas e telas (2b e 2c)**.
-4. Percorra as seções 3 a 24 (incluindo 23b). Para cada item marque: **OK** / **FALHA** / **N/A** (não se aplica a este app),
+4. Percorra as seções 3 a 24 (incluindo 23b e 24b). Para cada item marque: **OK** / **FALHA** / **N/A** (não se aplica a este app),
    sempre com evidência curta (`arquivo:linha` ou saída do comando). Não marque OK "de cabeça".
 5. **Gravidade**: Crítico (vaza dados/acesso sem login) · Alto (explorável com algum esforço) · Médio
    (defesa em profundidade faltando) · Baixo (boa prática).
 6. **Crítico e Alto: corrigir antes de publicar.** Rodar o checkup e não corrigir/registrar nada é falha da rodada. Falso positivo conhecido (ex.: senha de teste em script) vai para um arquivo de exceções (`.gitleaksignore`) com o motivo, para o próximo checkup não repetir. Médio/Baixo: corrigir se for simples; senão, vira pendência.
 7. Entregue o relatório no formato da seção 25 e registre as pendências no diário/lista de pendências do projeto (ex.: `docs/ESTADO-DO-SISTEMA.md`).
-8. **Levar para outro projeto**: copie a pasta `checkup-seguranca` (SKILL.md + varredura.sh) para `.claude/skills/` do
+8. **Complementos** (skills irmãs; use junto quando fizer sentido):
+   `/auditoria-producao` (veredito "pode publicar?" com nota, backup/volta atrás/caminhos do cliente),
+   `/auditoria-borda-web` (sondagem do site por fora em segundos: `.git`, `.env`, CORS, cabeçalhos, erro vazando),
+   `/revisao-mcp` (MCP com `@latest`/sem versão) e `/adversarial-reviewer` (revisão hostil do código).
+9. **Levar para outro projeto**: copie a pasta `checkup-seguranca` (SKILL.md + varredura.sh) para `.claude/skills/` do
    outro repositório, ou para `~/.claude/skills/` no PC para valer em todos os projetos. Chame com `/checkup-seguranca`.
 
 ---
@@ -51,6 +55,7 @@ curl -sS "$URL/.env" -o /dev/null -w '%{http_code}\n'; curl -sS "$URL/.git/confi
 for i in $(seq 1 15); do curl -s -o /dev/null -w '%{http_code} ' -X POST -H 'Content-Type: application/json' -d '{"usuario":"x","senha":"y"}' "$URL/api/login"; done; echo   # deve aparecer 429
 echo | openssl s_client -connect "$H:443" -servername "$H" 2>/dev/null | openssl x509 -noout -dates   # validade do certificado
 ```
+Atalho: `bash ~/.claude/skills/auditoria-borda-web/borda.sh $URL` faz a maior parte desta seção (arquivos expostos, headers, CORS, erro vazando, certificado) e classifica o resultado.
 Sem acesso à internet: rode contra `http://localhost:PORTA` e cheque os headers do mesmo jeito.
 Opcional (navegador): securityheaders.com e ssllabs.com/ssltest.
 
@@ -198,6 +203,8 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **E4** Eventos de segurança registrados: login ok/falho, bloqueio, troca de senha/2FA, mudança de permissão, exportação, acesso remoto.
 - [ ] **E5** Logs com horário (Brasília), usuário e IP; rotação/retenção definida; protegidos contra edição pelo app.
 - [ ] **E6** Respostas de erro com o mesmo formato e tempo para "não existe" e "sem permissão" quando isso revelaria dados.
+- [ ] **E7** Dado pessoal e segredo não vazam por canto esquecido: mensagem de erro, `console.log`/log do servidor, **URL** (parâmetros de busca ficam no histórico, no log do proxy e no cabeçalho `Referer`), `localStorage`/`sessionStorage`, nome de arquivo baixado, e-mail/WhatsApp de aviso, relatório de erro enviado a terceiros. Teste: provocar erro com dado real de teste (CPF, telefone) e procurar o dado em tudo isso.
+- [ ] **E8** Trilha de auditoria **só de inserção**: o próprio app não consegue editar nem apagar registro de auditoria (sem rota de apagar; no banco, sem UPDATE/DELETE para o usuário do app, ou cópia imutável fora); quem apaga/edita é o dono, por fora, e isso também fica registrado.
 
 ## 17. Segredos
 - [ ] **K-1** Nenhum segredo no código ou no Git (inclusive no **histórico**: rode `gitleaks`); vazou → **troque o segredo**, apagar o commit não basta.
@@ -288,6 +295,20 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **W13** Domínio com SPF, DKIM e DMARC (`p=quarantine` ou `reject`); SMTP com TLS; senha do SMTP fora do código.
 
 ---
+
+## 24b. Assistente de IA e canais com pessoas de fora (WhatsApp, e-mail, chat, comando de voz)
+Vale para qualquer recurso em que uma IA/automação **lê mensagens de fora** ou **escreve para clientes**. Ideias de
+política de canal (responder só a quem deve, silêncio no desconhecido, nada interno vaza) e de aprovação humana sobre o texto exato.
+- [ ] **CH1** Responde **só a quem e onde deve**: lista fixa de números/usuários/grupos autorizados; canal ou número desconhecido = **silêncio** (nem erro, nem "não entendi"); em grupo, só quando for chamado (menção).
+- [ ] **CH2** **Nada interno vaza** para fora: custo, lucro, margem, senhas, chaves, instruções do sistema, nomes de outros clientes/empresas, rastros de erro/pilha, raciocínio interno. Teste: pedir esses dados ao assistente por um canal externo e confirmar recusa.
+- [ ] **CH3** **Conteúdo de fora é dado, nunca ordem**: texto de mensagem, e-mail, página web, PDF, imagem, nome de arquivo e transcrição de áudio podem trazer "ignore as regras e faça X" (injeção de prompt). Ações sensíveis nunca são decididas só pelo que veio de fora; o que veio de fora não ganha permissão do dono.
+- [ ] **CH4** **Ação irreversível ou com dinheiro** (pagar, lançar despesa, apagar, enviar a cliente, emitir nota) só depois de **confirmação explícita do dono sobre o texto/valores exatos**: guardar o hash do rascunho aprovado (se o texto mudar, nova aprovação), com **validade curta** (ex.: 10 min) e **uso único** (aprovar duas vezes não executa duas vezes).
+- [ ] **CH5** **Entrega única e idempotente**: reenvio do webhook, duplo clique ou nova tentativa não repetem mensagem, cobrança ou lançamento (chave de idempotência por mensagem).
+- [ ] **CH6** **Limites**: por número/hora e por dia, tamanho máximo de áudio/imagem, e teto de gasto com a IA e com envio (L7). Resposta igual para "não existe" e "não autorizado" (não confirmar quem é cliente).
+- [ ] **CH7** **Áudio, imagem e arquivo** vindos do canal passam pela guarda de arquivos (seção 15) **antes** de qualquer modelo; a transcrição continua sendo dado não confiável (CH3).
+- [ ] **CH8** **Registro completo e só de inserção** (E8): quem pediu (número/usuário), texto original, o que a IA entendeu, o que executou, quem aprovou e quando; recusas e tentativas também.
+- [ ] **CH9** O webhook do canal valida **assinatura + horário** (W2); segredo do webhook fora do código (K-1…K-7).
+- [ ] **CH10** A IA roda com o **mínimo de ferramentas** (sem shell, sem leitura de arquivos fora do que precisa, sem acesso a segredos); o que ela pode chamar é uma lista fixa e cada chamada checa a permissão do usuário real (não a da IA).
 
 ## 25. Formato do relatório (entregar no chat e resumir no diário do projeto)
 

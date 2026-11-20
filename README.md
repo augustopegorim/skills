@@ -5,10 +5,14 @@ Skills usadas em todos os projetos. Toda skill de terceiros entra **só depois d
 
 | Skill | Comando | Para quê |
 |---|---|---|
-| `checkup-seguranca` | `/checkup-seguranca` | Checkup de segurança completo ao terminar um app (lista + `varredura.sh`) |
+| `checkup-seguranca` | `/checkup-seguranca` | Checkup de segurança completo ao terminar um app (lista + `varredura.sh`); seção 24b nova para assistente de IA/WhatsApp com gente de fora |
+| `grill-me` / `grilling` | `/grill-me` | Entrevista para afinar uma ideia antes de construir; agora oferece gravar glossário do negócio e decisões (ADR) |
 | `adversarial-reviewer` | `/adversarial-reviewer` | Revisão "hostil" do código antes de publicar |
 | `skill-security-auditor` | `/skill-security-auditor <pasta ou link>` | Auditar skill/plugin de terceiros antes de instalar (precisa de Python 3) |
 | `claude-automation-recommender` | `/claude-automation-recommender` | Analisa um projeto e sugere automações do Claude Code (hooks, skills, subagentes, MCP); só lê, não altera nada. Rodar uma vez por projeto |
+| `auditoria-producao` | `/auditoria-producao` | **Qualquer projeto:** "posso publicar?" com veredito e nota (bloqueado/arriscado/com ressalvas/pronto) só com evidência local: backup e volta atrás, migração, caminhos do cliente, dado que não pode vazar. Complementa o checkup de segurança (ideia do ECC/MIT, reescrita) |
+| `auditoria-borda-web` | `/auditoria-borda-web` | **Qualquer site publicado:** `borda.sh` sonda por fora em segundos (`.git`, `.env`, lockfiles, mapas de código, CSP/HSTS, cookies, CORS, erro vazando, certificado). Só GET, nunca mostra conteúdo sensível (ideia do ECC/MIT, script próprio, testado) |
+| `revisao-mcp` | `/revisao-mcp` | **Qualquer projeto com MCP:** `revisar-mcp.js` acha `@latest`/sem versão/imagem sem digest no `.mcp.json` sem executar nada (ideia do ECC/MIT, script próprio com autoteste) |
 | `publicar` | `/publicar` | **Projeto Patrimônio:** do código pronto ao sistema no ar (conferir, testar, diário, commit, push, deploy, verificar, relatório). Só o Augusto chama |
 | `novo-teste` | `/novo-teste` | **Projeto Patrimônio:** cria teste de API/tela (inclusive em tela de celular) no padrão de `zima/testes`, com modelo pronto e as lições aprendidas |
 | `guarda-de-arquivos` | `/guarda-de-arquivos` | **Qualquer sistema Node/Express que recebe arquivo:** guarda que lê foto, PDF, áudio, Office, XML, texto, certificado e CAD num processo isolado e descarta o que tiver algo além do esperado (módulo pronto em `modulo/`, com testes) |
