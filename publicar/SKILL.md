@@ -12,7 +12,7 @@ Siga **nesta ordem** e pare no primeiro problema (explique ao Augusto em portugu
 Argumento opcional: uma frase do que mudou (ajuda no texto do commit).
 
 1. **Estado do repositório:** `git status -sb` e `git pull --ff-only`. Se o pull falhar por conflito, avise antes de mexer.
-2. **Conferir:** `node --check` em todo `.js` alterado (inclusive `public/`); se mexeu em `monitor-agent/`: `cd monitor-agent && go test ./internal/...`.
+2. **Conferir:** `node --check` em todo `.js` alterado (inclusive `public/`); **`node zima/pre-revisao.js`** (acha esquecimentos: Dockerfile, permissão de rota, MODULE_SCRIPTS, teste, diário; ERRO bloqueia, ATENÇÃO precisa de resposta) e use o comando de testes que ele sugere com `--resumo`; se mexeu em `monitor-agent/`: `cd monitor-agent && go test ./internal/...`.
    Todo módulo `.js` novo na raiz precisa estar no `COPY` do `Dockerfile` (o gancho avisa, mas confirme).
 3. **Testar:** se a mudança é grande ou mexe em várias telas, rode a bateria completa em segundo plano (`zima/teste-semanal.sh --sem-enviar`, cerca de 9 min) e espere o "RESUMO". Para mudança pequena, rode só os testes do assunto: `zima/teste-completo.sh "<parte do nome>"`.
    Se algo falhar, **não publique**: corrija ou explique.
