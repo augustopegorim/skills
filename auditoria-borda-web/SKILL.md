@@ -30,7 +30,7 @@ bash ~/.claude/skills/auditoria-borda-web/borda.sh https://seu-dominio.com.br
 4. Cabeçalhos: HSTS, CSP (`default-src`, `object-src`, `base-uri`, `frame-ancestors`; marca `'unsafe-eval'` e inline sem nonce),
    nosniff, clickjacking, Referrer-Policy, Permissions-Policy, `X-Powered-By`/`Server` com versão, flags dos cookies.
 5. CORS com origem inventada: refletir qualquer origem **com credenciais** = ALTO.
-6. Páginas de erro (404 e JSON quebrado): não podem mostrar pilha de erro, caminho de arquivo, SQL.
+6. Páginas de erro (404 e JSON quebrado): não podem mostrar pilha de erro, caminho de arquivo, SQL **nem a página padrão do framework** ("Cannot GET /x" entrega que é Express). E o `Last-Modified` da página inicial (mostra quando o sistema foi atualizado).
 7. Informativo: `/.well-known/security.txt` e política para robôs de IA no `robots.txt`.
 
 ## O que NÃO prova (diga isto ao dono)

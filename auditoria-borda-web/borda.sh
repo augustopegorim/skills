@@ -84,6 +84,7 @@ if [ -z "$csp" ]; then medio "sem Content-Security-Policy"; else
   echo "$csp" | grep -q "unsafe-eval" && medio "CSP permite 'unsafe-eval' (nonce/hash não resolve isso)"
   echo "$csp" | grep -E "script-src[^;]*'unsafe-inline'" | grep -qE "nonce-|strict-dynamic|sha256-" || { echo "$csp" | grep -qE "script-src[^;]*'unsafe-inline'" && medio "CSP permite scripts inline sem nonce/hash"; }
 fi
+lm=$(hdr last-modified); [ -n "$lm" ] && baixo "Last-Modified da página inicial ($lm) mostra quando o sistema foi atualizado pela última vez"
 [ -n "$(hdr x-content-type-options)" ] && ok "X-Content-Type-Options" || baixo "sem X-Content-Type-Options: nosniff"
 { [ -n "$(hdr x-frame-options)" ] || echo "$csp" | grep -q frame-ancestors; } && ok "proteção contra clickjacking" || medio "sem X-Frame-Options nem frame-ancestors (clickjacking)"
 [ -n "$(hdr referrer-policy)" ] && ok "Referrer-Policy" || baixo "sem Referrer-Policy"
@@ -111,6 +112,7 @@ r=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 for p in "/api/__sonda_$r" "/__sonda_$r"; do
   s=$(get "$URL$p"); vaz=$(head -c 4000 "$T/corpo" | grep -aoE 'at Object\.<anonymous>|node_modules/|/var/task/|/app/[a-z]+\.js|Traceback|SQLException|PrismaClient|SQLITE_|stack trace|ReferenceError|TypeError' | head -1)
   [ -n "$vaz" ] && alto "$p ($s) vaza detalhe interno: $vaz" || ok "$p ($s) sem detalhe interno"
+  head -c 600 "$T/corpo" | grep -qaE "Cannot (GET|POST|PUT|DELETE)|<pre>Error|Whitelabel Error|Not Found</title>.*nginx|Werkzeug|ASP\.NET" && medio "$p ($s): página de erro PADRÃO do framework (revela a tecnologia); troque por uma resposta curta"
 done
 get -X POST -H 'Content-Type: application/json' -d '{"x":' "$URL/api/login" >/dev/null 2>&1
 head -c 4000 "$T/corpo" | grep -qaE 'SyntaxError|Unexpected token|at JSON\.parse|at Object|node_modules' && medio "JSON quebrado em /api/login mostra detalhe interno" || ok "JSON quebrado em /api/login: erro genérico"
