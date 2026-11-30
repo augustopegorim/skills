@@ -1,0 +1,15 @@
+# Varredura HORIZONTAL — um IP passa por muitos sistemas.
+title: Varredura de sistemas na beira (10+ sistemas em 5 minutos)
+id: 6f1f6f5c-borda-0001-0000-000000000003
+status: experimental
+correlation:
+  type: value_count
+  rules:
+    - 6f1f6f5c-borda-0001-0000-000000000001
+  group-by:
+    - src_ip
+  timespan: 5m
+  condition:
+    gte: 10
+    field: dst_ip
+level: high

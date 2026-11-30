@@ -1,0 +1,15 @@
+# Correlação (Sigma correlations) em cima da regra base: varredura VERTICAL — um IP toca muitas portas.
+title: Varredura de portas na beira (15+ portas em 1 minuto)
+id: 6f1f6f5c-borda-0001-0000-000000000002
+status: experimental
+correlation:
+  type: value_count
+  rules:
+    - 6f1f6f5c-borda-0001-0000-000000000001
+  group-by:
+    - src_ip
+  timespan: 1m
+  condition:
+    gte: 15
+    field: dst_port
+level: high

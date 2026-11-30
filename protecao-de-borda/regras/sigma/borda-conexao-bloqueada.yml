@@ -1,0 +1,20 @@
+title: Conexão bloqueada em sistema da beira
+id: 6f1f6f5c-borda-0001-0000-000000000001
+status: experimental
+description: Linha de descarte do firewall (nftables com prefixo BORDA-DROP-IN ou Windows 5157) num sistema exposto, tirando o scanner autorizado.
+logsource:
+  category: firewall
+detection:
+  selection_linux:
+    message|contains: 'BORDA-DROP-IN:'
+  selection_windows:
+    EventID: 5157
+  filter_scanner_autorizado:
+    src_ip:
+      - '203.0.113.10'          # TROQUE: IP do seu scanner de vulnerabilidade autorizado
+  condition: (selection_linux or selection_windows) and not filter_scanner_autorizado
+fields: [src_ip, dst_ip, dst_port, Hostname]
+falsepositives:
+  - Scanner autorizado não listado no filtro
+  - Monitoramento de terceiros (uptime) batendo em porta fechada
+level: low
