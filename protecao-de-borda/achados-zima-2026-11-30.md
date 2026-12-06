@@ -13,7 +13,7 @@ confira no roteador quais portas vão para o Zima — o esperado é só o RustDe
 | 8765 | Vidraçaria | MÉDIO | 127.0.0.1 se o acesso for pelo túnel | Augusto: era teste, pode ficar DESLIGADA. `docker stop` + `--restart=no` foi barrado pela permissão do agente → **pendente: Augusto aprovar/fazer** (não apagar nada) |
 | 4533 | Navidrome | BAIXO | Tailscale | **CORRIGIDO 30/11**: 127.0.0.1 + Tailscale :8452 |
 | 5216 / 7575 | MySpeed / Netronome | BAIXO | Tailscale | **CORRIGIDO 30/11**: 127.0.0.1 + Tailscale :8453 / :8454 |
-| 8097 / 8921 / 7359 / 1901 | Jellyfin | BAIXO | Tailscale (DLNA 1900 só se usar na TV) | **CORRIGIDO 30/11**: todas em 127.0.0.1 + Tailscale :8451 (descoberta automática na TV/DLNA deixa de funcionar) |
+| 8097 / 8921 / 7359 / 1901 | Jellyfin | BAIXO | Tailscale (DLNA 1900 só se usar na TV) | **CORRIGIDO 30/11**: todas em 127.0.0.1 + Tailscale :8451 (descoberta automática na TV/DLNA deixa de funcionar). **06/12 (pedido do Augusto, "acessar pela rede da casa, somente")**: 8097 também em `192.168.10.93` (só a rede local; roteador não encaminha; DLNA continua fechado). Cópia anterior: `docker-compose.yml.antes-rede-casa` |
 | 531/853/784 | AdGuard (DNS) | esperado na LAN | manter só LAN; nunca encaminhar no roteador | mantido (pedido); painel 3001 também segue na LAN |
 | 22000/21027 | Syncthing (sincronização) | esperado | ok na LAN | mantido na LAN |
 | 22, 139, 445 | SSH e compartilhamento do ZimaOS | MÉDIO | SSH só da LAN/Tailscale (já é LAN); SMB só LAN | não tratado nesta rodada |
