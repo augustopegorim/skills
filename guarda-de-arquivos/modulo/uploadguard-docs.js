@@ -274,11 +274,13 @@ function checkZip(b, o = {}) {
   for (let k = 0; k < count; k++) {
     if (p + 46 > e || b.readUInt32LE(p) !== 0x02014b50) bad('índice do ZIP danificado');
     const flags = b.readUInt16LE(p + 8), method = b.readUInt16LE(p + 10), crc = b.readUInt32LE(p + 16), cs = b.readUInt32LE(p + 20), us = b.readUInt32LE(p + 24), nl = b.readUInt16LE(p + 28), el = b.readUInt16LE(p + 30), cl = b.readUInt16LE(p + 32), off = b.readUInt32LE(p + 42);
+    // atalho (link simbólico) dentro do ZIP: "feito em" Unix (byte alto da versão = 3) e tipo do arquivo nos atributos externos = 0xA000 (06/12/2026)
+    if (b.readUInt8(p + 5) === 3 && ((b.readUInt32LE(p + 38) >>> 16) & 0xF000) === 0xA000) bad('atalho (link simbólico) dentro do ZIP não é aceito');
     const raw = b.subarray(p + 46, p + 46 + nl); let name; try { name = new TextDecoder('utf-8', { fatal: true }).decode(raw); } catch { bad('nome de arquivo inválido dentro do ZIP'); }
     p += 46 + nl + el + cl;
     if (flags & 1) bad('ZIP com arquivo protegido por senha (não dá para conferir)');
     if (method !== 0 && method !== 8) bad('ZIP com compressão não aceita');
-    if (/[\x00-\x1f\\]/.test(name) || name.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(name) || /^[A-Za-z]:/.test(name) || name.length > 260) bad(`caminho suspeito dentro do ZIP (${name.slice(0, 60)})`);
+    if (/[\x00-\x1f\\\u200B-\u200F\u202A-\u202E\u2066-\u2069]/.test(name) || name.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(name) || /^[A-Za-z]:/.test(name) || name.length > 260) bad(`caminho suspeito dentro do ZIP (${name.slice(0, 60)})`);
     if (cs === 0xffffffff || us === 0xffffffff) bad('ZIP64 não é aceito');
     if (us > 300 * 1024 * 1024 || (total += us) > 400 * 1024 * 1024) bad('ZIP descomprimido grande demais');
     if (us > 1024 * 1024 && us / Math.max(cs, 1) > 250) bad('ZIP com compressão exagerada (bomba de descompressão)');

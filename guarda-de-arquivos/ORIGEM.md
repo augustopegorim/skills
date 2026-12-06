@@ -6,3 +6,5 @@ e `fixtures-guarda.js`). Código próprio, **sem dependências de terceiros** (s
 (o auditor acusa "falso positivo" em leitores de arquivo: `RegExp.exec`, nomes de assinatura de malware nas listas de busca).
 
 Alterou no Patrimônio? Copie de volta para `modulo/` e confira com `node modulo/fixtures-guarda.js --rodar`.
+
+Itens adaptados do Claude-BugHunter (elementalsouls, CC BY 4.0) em 06/12/2026: inventário das portas de entrada esquecidas (express.raw, base64, mídia baixada); link simbólico em ZIP/Office/ODF (registrado como pendência); nome original sem caracteres de controle/U+202E e `filename*=` no Content-Disposition; regra para conversores (ffmpeg/ImageMagick/LibreOffice).

@@ -29,10 +29,18 @@ nenhuma execução remota e com os critérios de um sistema com dados de cliente
 3. **Teste verde não é produção pronta.** Diga o que os testes NÃO cobrem.
 4. **Não alterar nada** durante a auditoria (só ler). Correções vêm depois, com o OK do dono.
 5. Contra a produção real, só leitura (GET); nunca teste de escrita (isso é na cópia de teste).
+6. **Evidência é o resultado lido, não o "deu certo".** "Deu 200", "foi enviado", "o comando não deu erro" não provam nada:
+   leia o corpo da resposta, releia o registro no banco, veja a linha no log. Fluxo com redirecionamento (login, link
+   público, pagamento) é seguido **até a última página**, não só o primeiro passo.
+7. **Duas tentativas iguais falharam → mude o jeito de verificar** (outra rota, outro usuário, ler o banco em vez da tela,
+   ler o código em vez de testar). Se no fim não acontece, registre como **"verificado: não acontece"** e diga o que foi
+   tentado; um negativo bem registrado também é evidência.
 
 ## Roteiro (nesta ordem, barato primeiro)
-1. **Superfície da entrega:** o que vai mudar, para quem, quando (`git status --short --branch`, `git log --oneline -20`,
-   `git diff --stat origin/main...HEAD`, diário do projeto).
+1. **Comparar com a última versão publicada (primeiro de tudo):** o que vai mudar, para quem, quando (`git status --short --branch`,
+   `git log --oneline -20`, `git diff --stat <última publicada>...HEAD`, diário do projeto). No diff, procure e trate **antes
+   do resto**: rota nova, permissão que mudou (ou sumiu), rota que ficou aberta (sem login, sem conferir permissão), segredo
+   ou variável de ambiente nova. É aí que mora a maior parte do que quebra (ou abre) em produção.
 2. **Fronteiras que existem de fato no código:** rotas e webhooks, login e permissões, tarefas em segundo plano/agendadas,
    banco e migrações, integrações pagas (nota fiscal, WhatsApp, IA), uploads, arquivos gerados (PDF).
 3. **Tudo que sustenta a operação:** testes (rodar os de verdade), CI/scripts de deploy, Docker/compose, variáveis de
@@ -87,7 +95,8 @@ a bateria de testes do projeto (só o que for relevante), `npm audit --omit=dev`
 **Teto 69** se qualquer um destes for verdade: falta login/permissão em dado sensível; webhook de pagamento/nota não é
 idempotente; migração sem como rodar com segurança; segredo exposto (front-end, log, Git); **sem backup recente ou sem
 como voltar atrás** num lançamento de alto impacto; dado que não pode sair aparece em documento do cliente.
-**Teto 84** se os testes não estão verdes ou o caminho crítico não foi testado de ponta a ponta.
+**Teto 84** se os testes não estão verdes, se o caminho crítico não foi testado de ponta a ponta, ou se um **bug corrigido
+nesta entrega não tem teste que o prenda** (o teste tem que falhar se a correção for desfeita).
 
 ## Formato da resposta (em português simples para o dono)
 Comece com **uma frase**:
@@ -104,7 +113,8 @@ Depois, curto:
 Pontos fortes: no máximo uma linha. O dono quer saber o que falta.
 
 ## Erros a evitar
-- Nota sem evidência; dar "pronto" só porque o CI está verde.
+- Nota sem evidência; dar "pronto" só porque o CI está verde; aceitar "deu 200"/"foi enviado" como prova.
+- Repetir a mesma verificação que já falhou duas vezes em vez de mudar o jeito de olhar.
 - Rodar scanner remoto ou instalar ferramenta "para auditar" sem aprovação; mandar código ou dado de cliente para fora.
 - Terminar com "me diga o que quer fazer" sem propor a próxima ação.
 - Alterar arquivos durante a auditoria.

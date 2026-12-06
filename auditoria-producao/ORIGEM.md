@@ -12,3 +12,5 @@ Alterações em relação à original:
 - removidas as referências às skills do ECC (`security-review`, `deployment-patterns`, `verification-loop`…) e o exemplo com Stripe.
 
 Sem scripts, sem rede, sem ganchos: só instruções. Auditada por leitura (não há código executável).
+
+Itens adaptados do Claude-BugHunter (elementalsouls, CC BY 4.0) em 06/12/2026: passo 1 comparando com a última versão publicada (rota nova, permissão mudada, rota aberta, segredo novo); teto 84 para bug corrigido sem teste que o prenda; evidência = resultado lido (não "deu 200"), redirecionamento seguido até o fim; duas tentativas iguais falharam → mudar o jeito de verificar e registrar "verificado: não acontece".

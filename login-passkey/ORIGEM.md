@@ -8,3 +8,5 @@ Dependência de terceiros: `@simplewebauthn/server` **14.1.0** (MIT), versão fi
 
 `modulo/passkeys.js` é a versão genérica (sem as amarras do Patrimônio: empresas, `sec.logLogin`, `audit`). Mudou no Patrimônio?
 Leve a correção para cá e confira com `node --check modulo/passkeys.js`.
+
+Itens adaptados do Claude-BugHunter (elementalsouls, CC BY 4.0) em 06/12/2026: desafio consumido de forma atômica antes de qualquer await (teste com 20 asserções paralelas) e o mesmo para o contador da tranca; userHandle conferido com o dono da credencial e sessão criada a partir do dono no banco; contador gravado só se subir.

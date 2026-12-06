@@ -61,6 +61,14 @@ o sistema só recebe uma assinatura; a digital nunca sai do aparelho".
 - [ ] `userVerification: 'required'` no pedido **e** `requireUserVerification: true` na conferência (recusa passkey sem UV).
 - [ ] Desafio guardado no **servidor**, uso único (apaga na primeira tentativa, certa ou errada), validade curta (≤ 5 min).
       Vários processos/servidores: troque o `Map` por tabela/Redis com validade.
+- [ ] Desafio consumido de forma **ATÔMICA e antes de qualquer `await`**: pegar e apagar no mesmo passo (`Map.get`+`delete` sem
+      `await` no meio; em banco: `DELETE ... WHERE challenge = ? RETURNING *` ou `UPDATE ... SET usado = 1 WHERE usado = 0` e conferir
+      linhas afetadas; Redis: `GETDEL`). Teste: **20 asserções em paralelo com o mesmo desafio → só 1 entra**. Vale também para o
+      contador da tranca (somar e conferir num passo só, senão 20 tentativas paralelas passam todas pela conferência).
+- [ ] `userHandle` da asserção **igual** ao `user_handle` do dono da credencial (login sem `allowCredentials` sempre traz o
+      `userHandle`: ausente = recusar). A sessão nasce do **dono no banco** (`cred.user_id`), nunca de id/usuário que o navegador mandou.
+- [ ] Contador gravado só se subir (`UPDATE ... SET sign_count = ? WHERE id = ? AND sign_count <= ?`), para duas entradas
+      simultâneas não fazerem o contador voltar.
 - [ ] Origens em **lista EXATA** (`https://domínio` do PUBLIC_URL + WEBAUTHN_ORIGINS). **Nada de `endsWith`/subdomínio** (rustdesk., api., www.): XSS ou serviço de terceiro num subdomínio pediria a passkey. `localhost` **só em teste**. `android:apk-key-hash` só das chaves do app.
 - [ ] RP ID = host do cabeçalho `Host` **se estiver na lista** (nunca `X-Forwarded-Host`). Passkey guarda o `rp_id` em que nasceu.
 - [ ] App com servidor digitável: **lista fixa de domínios no código** e `rpId` conferido antes do Credential Manager (senão relay por servidor falso); WebView só liga o recurso nesse domínio.
@@ -80,7 +88,8 @@ o sistema só recebe uma assinatura; a digital nunca sai do aparelho".
 ## Testes (modelo: `exemplos/teste-patrimonio-197.js`)
 - **Autenticador de software em Node** (sem navegador): chave ES256 com `crypto.generateKeyPairSync('ec', {namedCurve:'P-256'})`,
   `attestationObject` CBOR `{fmt:'none', attStmt:{}, authData}` e asserção assinada sobre `authData || sha256(clientDataJSON)`.
-  Permite testar: origem errada, RP errado, sem UV (flags `0x01`), contador voltando, desafio reaproveitado, assinatura falsa.
+  Permite testar: origem errada, RP errado, sem UV (flags `0x01`), contador voltando, desafio reaproveitado, assinatura falsa,
+  **20 asserções paralelas com o mesmo desafio** (`Promise.all`; só 1 dá 200), `userHandle` de outro usuário e `userHandle` ausente.
 - **IP inventado por pedido** (`X-Forwarded-For` de loopback confiável, com contador — não aleatório, para não repetir) para a tranca de um caso não travar os outros. O teste de tranca por senha também deve usar um IP inventado só dele (senão "localhost" alterna IPv4/IPv6 e depende de outros testes).
 - **Produção sem subir outro servidor**: carregue o módulo com um `app` falso (`{post(){},get(){},…}`) e `publicUrl` de produção e confira `originOk`/`rpFor` (subdomínio, http, domínio parecido e localhost recusados).
 - **Chromium com autenticador virtual (CDP)**:
@@ -99,3 +108,6 @@ o sistema só recebe uma assinatura; a digital nunca sai do aparelho".
 - Passkeys sincronizadas (Google/Apple) costumam ter contador sempre 0: é normal (a biblioteca só recusa se algum for > 0 e não subir).
 - O app WebView sem `setWebAuthenticationSupport` expõe `PublicKeyCredential` mas falha: trate `NotAllowedError` com mensagem clara.
 - Domínio mudou = passkeys antigas param de valer (cadastrar de novo; senha continua).
+- **Pendência do `modulo/passkeys.js` (06/12/2026):** o desafio já sai de forma atômica antes do primeiro `await` (ok num processo só),
+  mas o `userHandle` só é comparado **quando vem** (ausente passa) e `touchCred` grava o contador sem conferir se subiu. Corrigir
+  primeiro no Patrimônio (`passkeys.js`) e trazer para cá.

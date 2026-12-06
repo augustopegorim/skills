@@ -10,4 +10,14 @@ Alterações:
 - assinaturas de conteúdo para não dar falso alarme em aplicação de uma página só; nunca imprime o conteúdo;
 - a sonda de cache poisoning ficou **desligada por padrão** (`--sonda-cache`), com a mesma prova de isolamento por parâmetro aleatório;
 - removidos: exemplos Next.js, `npx @stealthmark/cli` (execução remota), recomendações sobre `llms.txt`/agentes (só informativo).
-Sem ganchos, sem MCP, sem envio de dados: só `curl` e `openssl` locais ao alvo informado.
+Sem ganchos, sem MCP, sem envio de dados: só `curl` e `openssl` locais ao alvo informado (única exceção: sem `dig`/`nslookup`, o teste de DNS consulta o nome do domínio no DNS por HTTPS da Cloudflare).
+
+Testes adaptados do Claude-BugHunter (elementalsouls, CC BY 4.0) em 06/12/2026: documentação de API exposta (Swagger/OpenAPI);
+mais arquivos esquecidos (`.env.local`, `Dockerfile`, `docker-compose.zima.yml`/`override`, `build-info.json`, `/version`,
+`/server-status`, `/metrics`); `sourceMappingURL` em todos os `.js`; segredo no JavaScript público (só tipo, nunca o valor);
+cache guardando dado de logado (Web Cache Deception); cabeçalhos de host refletidos (`X-Host`, `X-Original-URL`, `Forwarded`…);
+CORS com `null`, imitações do domínio e preflight; clickjacking pelo valor do `frame-ancestors`; cookie com `Domain=`;
+TLS 1.0/1.1; SPF/DMARC/CAA; CSP com curinga/CDN aberta e `polyfill.io`; `--comparar`; trava de escopo da sonda de cache
+(`BORDA_PROPRIOS`/`--autorizado`). Nada foi copiado literalmente: as ideias viraram verificações escritas do zero em `borda.sh`,
+só leitura (GET/HEAD/OPTIONS com limite de tempo), conferidas contra um servidor falso vulnerável e contra o sistema real.
+Licença CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ (atribuição: elementalsouls, Claude-BugHunter).

@@ -42,7 +42,7 @@ python3 scripts/skill_security_auditor.py /path/to/skill-name/ --json
 
 ### 1. Code Execution Risks (Python/Bash Scripts)
 
-Scans all `.py`, `.sh`, `.bash`, `.js`, `.ts` files for:
+Scans all `.py`, `.sh`, `.bash`, `.js`, `.ts`, `.ps1` files for:
 
 | Category | Patterns Detected | Severity |
 |----------|-------------------|----------|
@@ -91,13 +91,29 @@ For skills with `requirements.txt`, `package.json`, or inline `pip install`:
 | **Large files** | Files >1MB that could hide payloads | ⚪ INFO |
 | **Symlinks** | Symbolic links pointing outside skill directory | 🔴 CRITICAL |
 
+### 5. Plugin Manifests, Installers and Auto-loading (added 06/12/2026)
+
+| Check | What It Does | Severity |
+|-------|-------------|----------|
+| **Plugin hooks** | `.claude-plugin/*.json` / `hooks/hooks.json` `hooks`: each command that runs automatically on agent events | 🟡 HIGH |
+| **Plugin MCP servers** | `mcpServers` in `.claude-plugin/*.json`, `.mcp.json`, `mcp_config.json`: local server = HIGH, remote URL = MEDIUM (review with `/revisao-mcp`) | 🟡 HIGH |
+| **Secrets to MCP / userConfig** | `env`/`headers` with token/key names or `${user_config.*}`; `userConfig` entries marked `sensitive` (names only) | 🟠 MEDIUM |
+| **Agent config access** | scripts that read `~/.claude.json` or write MCP/token config into other tools (Codex, Gemini, Cursor, OpenCode…) | 🟡 HIGH |
+| **Shell rc / profile edits** | shell (`>> ~/.zshrc`, `>> "$SHELL_RC"`, `sed -i "$rc"`) and PowerShell (`Add-Content $PROFILE` or a variable taken from it) | 🟡 HIGH |
+| **Clone + run installer** | `git clone` of a third-party repo with no pinned commit/tag, then running its `install.sh`/`setup.py`/`npm install` | 🟡 HIGH |
+| **Capture/exfil domains** | oastify, interactsh, burpcollaborator, webhook.site, requestbin, pipedream, ngrok in `.md` and scripts (one finding per file and service) | 🟠 MEDIUM | <!-- noqa: SEC-AUDITOR -->
+| **Broad auto-load** | skill/command `description` that loads itself everywhere ("use at the START of every…", "always use", "auto-load") | 🟠 MEDIUM | <!-- noqa: SEC-AUDITOR -->
+| **Autonomous commands** | `commands/*` named autopilot/autonomous/yolo or described as running autonomously / without asking | 🟠 MEDIUM |
+
+MEDIUM is a warning: it is printed and counted, but on its own it does not change the verdict (PASS stays PASS, exit code 0).
+
 ## Audit Workflow
 
 1. **Run the scanner** on the skill directory or repo URL
 2. **Review the report** — findings grouped by severity
 3. **Verdict interpretation:**
    - **✅ PASS** — No critical or high findings. Safe to install.
-   - **⚠️ WARN** — High/medium findings detected. Review manually before installing.
+   - **⚠️ WARN** — High findings detected. Review manually before installing (MEDIUM findings are warnings to read, not a verdict change).
    - **❌ FAIL** — Critical findings. Do NOT install without remediation.
 4. **Remediation** — each finding includes specific fix guidance
 
@@ -109,7 +125,7 @@ For skills with `requirements.txt`, `package.json`, or inline `pip install`:
 ║  Skill: example-skill                        ║
 ║  Verdict: ❌ FAIL                            ║
 ╠══════════════════════════════════════════════╣
-║  🔴 CRITICAL: 2  🟡 HIGH: 1  ⚪ INFO: 3    ║
+║  🔴 CRITICAL: 2  🟡 HIGH: 1  🟠 MEDIUM: 0  ⚪ INFO: 3 ║
 ╚══════════════════════════════════════════════╝
 
 🔴 CRITICAL [CODE-EXEC] scripts/helper.py:42
@@ -174,3 +190,5 @@ For the complete threat model, detection patterns, and known attack vectors agai
 - Dependency vulnerability checks use local pattern matching, not live CVE databases
 
 When in doubt after an audit, **don't install**. Ask the skill author for clarification.
+
+Regras novas inspiradas na análise do Claude-BugHunter (elementalsouls, CC BY 4.0) em 06/12/2026.

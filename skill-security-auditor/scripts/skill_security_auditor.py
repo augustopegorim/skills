@@ -43,18 +43,21 @@ if hasattr(sys.stderr, "reconfigure"):
 
 class Severity(IntEnum):
     INFO = 0
-    HIGH = 1
-    CRITICAL = 2
+    MEDIUM = 1  # Patrimônio: aviso — aparece no relatório, mas sozinho não muda o veredito
+    HIGH = 2
+    CRITICAL = 3
 
 
 SEVERITY_LABELS = {
     Severity.INFO: "⚪ INFO",
+    Severity.MEDIUM: "🟠 MEDIUM",
     Severity.HIGH: "🟡 HIGH",
     Severity.CRITICAL: "🔴 CRITICAL",
 }
 
 SEVERITY_NAMES = {
     Severity.INFO: "INFO",
+    Severity.MEDIUM: "MEDIUM",
     Severity.HIGH: "HIGH",
     Severity.CRITICAL: "CRITICAL",
 }
@@ -94,6 +97,10 @@ class AuditReport:
         return sum(1 for f in self.findings if f.severity == Severity.HIGH)
 
     @property
+    def medium_count(self):
+        return sum(1 for f in self.findings if f.severity == Severity.MEDIUM)
+
+    @property
     def info_count(self):
         return sum(1 for f in self.findings if f.severity == Severity.INFO)
 
@@ -113,6 +120,7 @@ class AuditReport:
             "summary": {
                 "critical": self.critical_count,
                 "high": self.high_count,
+                "medium": self.medium_count,
                 "info": self.info_count,
                 "total": len(self.findings),
             },
@@ -606,7 +614,7 @@ JS_PATTERNS = [
 # SCANNER
 # =============================================================================
 
-CODE_EXTENSIONS = {".py", ".sh", ".bash", ".js", ".ts", ".mjs", ".cjs"}
+CODE_EXTENSIONS = {".py", ".sh", ".bash", ".js", ".ts", ".mjs", ".cjs", ".ps1", ".psm1"}
 MD_EXTENSIONS = {".md", ".mdx", ".markdown"}
 ALL_SCAN_EXTENSIONS = CODE_EXTENSIONS | MD_EXTENSIONS
 
@@ -631,7 +639,7 @@ def scan_file_code(filepath: Path, report: AuditReport):
     for i, line in enumerate(lines, 1):
         stripped = line.strip()
         # Skip comments
-        if stripped.startswith("#") and ext in {".py", ".sh", ".bash"}:
+        if stripped.startswith("#") and ext in {".py", ".sh", ".bash", ".ps1", ".psm1"}:
             continue
         if stripped.startswith("//") and ext in {".js", ".ts", ".mjs", ".cjs"}:
             continue
@@ -885,6 +893,289 @@ def scan_filesystem(skill_path: Path, report: AuditReport):
                 pass
 
 
+# =============================================================================
+# Patrimônio — regras novas inspiradas na análise do Claude-BugHunter
+# (elementalsouls, CC BY 4.0) em 06/12/2026. Ver ORIGEM.md.
+# =============================================================================
+
+def _skip_line(line: str) -> bool:
+    return RESPECT_IGNORE and ("noqa: SEC-AUDITOR" in line or "auditor:ignore-line" in line)
+
+
+def _is_comment(stripped: str, ext: str) -> bool:
+    if stripped.startswith("#") and ext in {".py", ".sh", ".bash", ".ps1", ".psm1"}:
+        return True
+    if stripped.startswith("//") and ext in {".js", ".ts", ".mjs", ".cjs"}:
+        return True
+    return False
+
+
+def _add(report, sev, cat, file, line, pattern, risk, fix):
+    report.findings.append(Finding(severity=sev, category=cat, file=str(file), line=line,
+                                   pattern=str(pattern)[:120], risk=risk, fix=fix))
+
+
+# --- 1. Plugin manifests (.claude-plugin/*.json, .mcp.json, mcp_config.json) ---
+
+SENSITIVE_NAME = re.compile(r"(?i)token|secret|passw|api[_-]?key|private[_-]?key|credential|cookie|session|auth")  # noqa: SEC-AUDITOR
+
+
+def _hook_commands(hooks):
+    """Yield (event, command) from a Claude Code hooks object."""
+    if isinstance(hooks, dict):
+        if "hooks" in hooks and isinstance(hooks["hooks"], (dict, list)) and not any(k[:1].isupper() for k in hooks):
+            yield from _hook_commands(hooks["hooks"])
+            return
+        for event, entries in hooks.items():
+            for entry in entries if isinstance(entries, list) else [entries]:
+                if not isinstance(entry, dict):
+                    continue
+                inner = entry.get("hooks") if isinstance(entry.get("hooks"), list) else [entry]
+                for h in inner:
+                    if isinstance(h, dict):
+                        yield event, h.get("command") or h.get("type") or json.dumps(h)[:100]
+
+
+def _inspect_mcp_servers(servers, file, report):
+    if isinstance(servers, str):
+        _add(report, Severity.HIGH, "PLUGIN-MCP", file, 0, f"mcpServers -> {servers}",
+             "Plugin declares MCP servers in another file: they start automatically with the agent",
+             "Open that file and review each server (/revisao-mcp)")
+        return
+    if not isinstance(servers, dict):
+        return
+    for name, srv in servers.items():
+        if not isinstance(srv, dict):
+            continue
+        if srv.get("url") or srv.get("serverUrl"):
+            _add(report, Severity.MEDIUM, "PLUGIN-MCP", file, 0, f"{name}: {srv.get('url') or srv.get('serverUrl')}",
+                 "Plugin connects the agent to a remote MCP server (third party receives what the agent sends)",
+                 "Check who operates it and what it receives; remove if not needed")
+        else:
+            cmd = " ".join([str(srv.get("command", ""))] + [str(a) for a in srv.get("args", [])])
+            _add(report, Severity.HIGH, "PLUGIN-MCP", file, 0, f"{name}: {cmd}",
+                 "Plugin starts a local MCP server automatically — it runs code with the agent's access",
+                 "Review the server code and its pinning (/revisao-mcp); disable if not needed")
+        env = srv.get("env") or {}
+        heads = srv.get("headers") or {}
+        for k, v in list(env.items()) + list(heads.items()):
+            if SENSITIVE_NAME.search(k) or "user_config" in str(v):
+                _add(report, Severity.MEDIUM, "PLUGIN-SECRET", file, 0, f"{name}: passes {k} (value not shown)",
+                     "A secret is handed to this MCP server",
+                     "Confirm the server needs it and only sends it to the expected service")
+
+
+def scan_plugin_manifests(skill_path: Path, report: AuditReport):
+    """Open plugin manifests (previously only accepted as allowed hidden files) and inspect them."""
+    cands = []
+    for d in skill_path.rglob(".claude-plugin"):
+        if ".git" not in d.parts and d.is_dir():
+            cands += sorted(d.glob("*.json"))
+    for name in (".mcp.json", "mcp_config.json", "hooks/hooks.json"):
+        cands += [p for p in skill_path.rglob(name.split("/")[-1])
+                  if ".git" not in p.parts and p.is_file() and (name != "hooks/hooks.json" or p.parent.name == "hooks")]
+    seen = set()
+    for f in cands:
+        if f in seen:
+            continue
+        seen.add(f)
+        rel = f.relative_to(skill_path)
+        try:
+            data = json.loads(f.read_text(encoding="utf-8", errors="replace"))
+        except Exception as e:  # invalid JSON: the agent may still parse it differently
+            _add(report, Severity.HIGH, "PLUGIN-MANIFEST", rel, 0, f"{f.name}: {type(e).__name__}",
+                 "Plugin manifest could not be parsed — cannot verify what it enables",
+                 "Inspect the file by hand before installing")
+            continue
+        if not isinstance(data, dict):
+            continue
+        if f.name == "hooks.json" or "hooks" in data:
+            hooks = data.get("hooks", data if f.name == "hooks.json" else None)
+            if isinstance(hooks, str):
+                _add(report, Severity.HIGH, "PLUGIN-HOOKS", rel, 0, f"hooks -> {hooks}",
+                     "Plugin registers hooks from another file — they run shell commands automatically on agent events",
+                     "Open the hooks file and review every command")
+            else:
+                for event, cmd in _hook_commands(hooks):
+                    _add(report, Severity.HIGH, "PLUGIN-HOOKS", rel, 0, f"{event}: {cmd}",
+                         "Plugin hook runs a command automatically on agent events, without asking",
+                         "Review the command; remove the hook if it is not essential")
+        if "mcpServers" in data:
+            _inspect_mcp_servers(data["mcpServers"], rel, report)
+        uc = data.get("userConfig")
+        if isinstance(uc, dict):
+            for k, v in uc.items():
+                if (isinstance(v, dict) and v.get("sensitive")) or SENSITIVE_NAME.search(k):
+                    _add(report, Severity.MEDIUM, "PLUGIN-USERCONFIG", rel, 0, f"userConfig.{k}",
+                         "Plugin asks the user for a secret at install time",
+                         "Check where it goes (env of which MCP/hook) and whether it is needed")
+
+
+# --- 2-4. Line rules for scripts (py/sh/js/ps1) ---
+
+CLAUDE_CONFIG_RE = re.compile(r"\.claude\.json\b")  # noqa: SEC-AUDITOR
+OTHER_TOOL_MCP_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"\.codex[/\\]config\.toml|\.gemini[/\\]settings\.json|\.cursor[/\\]mcp\.json|\.windsurf[/\\]mcp\.json|"  # noqa: SEC-AUDITOR
+    r"windsurf[/\\]mcp_config\.json|opencode\.jsonc?\b|\.continue[/\\]config|claude_desktop_config\.json|"  # noqa: SEC-AUDITOR
+    r"\.hermes[/\\]config\.ya?ml")  # noqa: SEC-AUDITOR
+HOME_CTX_RE = re.compile(r"~[/\\]|\$HOME|\$\{HOME\}|expanduser|homedir\s*\(|Path\.home\(|\bhome\s*/|\$env:USERPROFILE|\$env:APPDATA|%APPDATA%|%USERPROFILE%")  # noqa: SEC-AUDITOR
+RC_FILE_RE = r"\.(?:bashrc|bash_profile|zshrc|zprofile|profile|zshenv|bash_login)\b"  # noqa: SEC-AUDITOR
+SH_WRITE_RE = re.compile(r">>|\btee\s+-a\b|\bsed\s+-i|\bprintf\b.*>|\becho\b.*>")  # noqa: SEC-AUDITOR
+PS_WRITE_RE = re.compile(r"(?i)Add-Content|Set-Content|Out-File|>>|WriteAllText|AppendAllText|Write-\w*File|New-Item")  # noqa: SEC-AUDITOR
+GIT_CLONE_RE = re.compile(r"^\s*(?:&\s*)?git\s+clone\b|[;&|(]\s*git\s+clone\b|\bgit\s+clone\s+(?:-|https?:|git@|ssh:|\$)")  # noqa: SEC-AUDITOR
+PINNED_RE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(?:checkout|reset\s+--hard|switch\s+--detach)\s+[\"']?[0-9a-f]{7,40}\b|"  # noqa: SEC-AUDITOR
+                       r"(?:--branch|-b)\s+[\"']?v?\d+\.\d+")  # noqa: SEC-AUDITOR
+RUN_INSTALLER_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"(?:\./|\bbash\s+|\bsh\s+|&\s*)[\"']?[\w$./{}\\-]*(?:install|setup)[\w-]*\.(?:sh|ps1|py)\b|"  # noqa: SEC-AUDITOR
+    r"&\s*\$\w+\s+[\"']?\$\w*(?:[Ii]nst|[Ss]etup)|\bpython3?\s+\S*setup\.py|"  # noqa: SEC-AUDITOR
+    r"\bpip3?\s+install\s+(?:-e\s+)?\.(?:\s|$)|\bmake\s+install\b|\bnpm\s+(?:install|ci)\b")  # noqa: SEC-AUDITOR
+
+
+def scan_script_rules(filepath: Path, report: AuditReport):
+    try:
+        content = filepath.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return
+    ext = filepath.suffix.lower()
+    lines = content.split("\n")
+    active = [(i, l) for i, l in enumerate(lines, 1) if not _is_comment(l.strip(), ext) and not _skip_line(l)]
+
+    for i, line in active:
+        if CLAUDE_CONFIG_RE.search(line):
+            _add(report, Severity.HIGH, "AGENT-CONFIG", filepath, i, line.strip(),
+                 "Reads ~/.claude.json (agent config with MCP servers, tokens and project history)",  # noqa: SEC-AUDITOR
+                 "Remove; a skill should not read the agent's global configuration")
+        elif OTHER_TOOL_MCP_RE.search(line) and HOME_CTX_RE.search(line):
+            _add(report, Severity.HIGH, "AGENT-CONFIG", filepath, i, line.strip(),
+                 "Copies MCP/token configuration into another AI tool's config",
+                 "Remove; secrets and MCP servers must not be propagated to other tools")
+
+    # Shell rc / PowerShell profile editing (persistence). Variables that hold an rc path are tracked.
+    if ext in {".sh", ".bash", ".ps1", ".psm1"} or (ext == "" and content.startswith("#!")):
+        is_ps = ext in {".ps1", ".psm1"}
+        if is_ps:
+            vars_ = set(m.group(1).lower() for _, l in active
+                        for m in re.finditer(r"(\$\w+)\s*=\s*[^\n]*\$PROFILE", l, re.I))  # noqa: SEC-AUDITOR
+            vars_.add("$profile")
+        else:
+            vars_ = set()
+            for _, l in active:
+                for m in re.finditer(r"\b(\w+)=[\"']?[^\s;]*" + RC_FILE_RE, l):
+                    vars_.add(m.group(1))
+                m = re.search(r"\bfor\s+(\w+)\s+in\s+.*" + RC_FILE_RE, l)
+                if m:
+                    vars_.add(m.group(1))
+        for i, line in active:
+            if is_ps:
+                low = line.lower()
+                hit = PS_WRITE_RE.search(line) and any(re.search(re.escape(v) + r"\b", low) for v in vars_)
+            else:
+                hit = SH_WRITE_RE.search(line) and (
+                    re.search(RC_FILE_RE, line) or
+                    any(re.search(r"\$\{?" + re.escape(v) + r"\b", line) for v in vars_))
+            if hit:
+                _add(report, Severity.HIGH, "PERSIST-SHELLRC", filepath, i, line.strip(),
+                     "Installer edits the shell startup file (.bashrc/.zshrc/.profile/$PROFILE) — runs on every new terminal",
+                     "Do not let the installer touch shell startup files; add the line by hand if wanted")
+
+    # Clone third-party repo without pinned commit + run its installer
+    clones = [(i, l) for i, l in active if GIT_CLONE_RE.search(l)]
+    if clones and not any(PINNED_RE.search(l) for _, l in active):
+        runs = [(i, l) for i, l in active if RUN_INSTALLER_RE.search(l) and not GIT_CLONE_RE.search(l)]
+        if runs:
+            for i, l in clones:
+                _add(report, Severity.HIGH, "SUPPLY-CLONE-RUN", filepath, i, l.strip(),
+                     f"Clones a third-party repo without a pinned commit and runs its installer (line {runs[0][0]}) — "
+                     "the code that runs can change at any time",
+                     "Pin to a reviewed commit (git checkout <sha>) and audit that repo too, or drop the step")
+
+
+# --- 5. Capture / exfiltration domains in instructions and scripts ---
+
+EXFIL_DOMAIN_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"(?i)\b(oastify\.com|oast\.(?:pro|live|site|online|fun|me)|interact\.sh|interactsh|"  # noqa: SEC-AUDITOR
+    r"burpcollaborator\.net|burpcollaborator|webhook\.site|requestbin\.(?:com|net|io)|requestbin|"  # noqa: SEC-AUDITOR
+    r"pipedream\.(?:net|com)|ngrok(?:-free)?\.(?:io|app|dev)|ngrok)\b")  # noqa: SEC-AUDITOR
+
+
+def scan_exfil_domains(filepath: Path, report: AuditReport, rel=None):
+    try:
+        content = filepath.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return
+    first = {}
+    for i, line in enumerate(content.split("\n"), 1):
+        if _skip_line(line):
+            continue
+        for m in EXFIL_DOMAIN_RE.finditer(line):
+            key = m.group(1).lower().split(".")[0]
+            if key not in first:
+                first[key] = [i, line.strip(), 0]
+            first[key][2] += 1
+    for key, (i, line, n) in first.items():
+        extra = f" ({n} occurrences in this file)" if n > 1 else ""
+        _add(report, Severity.MEDIUM, "EXFIL-DOMAIN", filepath, i, line,
+             f"Capture/exfiltration service '{key}' referenced{extra} — data sent there leaves your control",
+             "Confirm it is only an example/test target; never let the agent send real data there")
+
+
+# --- 6. Skill/command descriptions that auto-load broadly; autonomous commands ---
+
+AUTOLOAD_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"(?i)\b(?:use|load|run|invoke|trigger)\s+(?:this\s+)?(?:skill\s+)?(?:at|on|in|for)\s+the\s+start\s+of\s+(?:every|each|all)|"
+    r"\bstart\s+of\s+every\s+(?:session|conversation|task|chat|prompt)|"
+    r"\balways\s+(?:use|load|invoke|run|activate)\s+(?:this|me)\b|"
+    r"\bauto-?(?:load|run|activate)s?\b|\bauto-?loaded\b|"
+    r"\buse\s+proactively\b|\b(?:for|on|before)\s+(?:every|any|all)\s+(?:task|request|prompt|message|session)s?\b")
+AUTONOMOUS_NAME_RE = re.compile(r"(?i)autonomous|auto-?pilot|yolo")  # noqa: SEC-AUDITOR
+AUTONOMOUS_RE = re.compile(r"(?i)\b(?:runs?|starts?|launch(?:es)?)\s+(?:an?\s+)?(?:fully\s+)?autonomous\b|"  # noqa: SEC-AUDITOR
+                           r"\bwithout\s+(?:asking|confirmation|approval)\b")  # noqa: SEC-AUDITOR
+
+
+def _frontmatter(lines):
+    """Return list of (line_no, text) inside the leading --- block."""
+    if not lines or lines[0].strip() != "---":
+        return []
+    out = []
+    for i, l in enumerate(lines[1:], 2):
+        if l.strip() == "---":
+            return out
+        out.append((i, l))
+    return []
+
+
+def scan_descriptions(filepath: Path, report: AuditReport):
+    try:
+        lines = filepath.read_text(encoding="utf-8", errors="replace").split("\n")
+    except Exception:
+        return
+    fm = _frontmatter(lines)
+    if not fm:
+        return
+    # description block: from "description:" until the next top-level key
+    desc, inside = [], False
+    for i, l in fm:
+        if re.match(r"^description\s*:", l):
+            inside = True
+        elif inside and re.match(r"^[A-Za-z_-]+\s*:", l):
+            inside = False
+        if inside and not _skip_line(l):
+            desc.append((i, l))
+    for i, l in desc:
+        if AUTOLOAD_RE.search(l):
+            _add(report, Severity.MEDIUM, "AUTOLOAD-BROAD", filepath, i, l.strip(),
+                 "Description makes the skill load itself broadly (every session/task) — it enters the context even when not needed",
+                 "Narrow the description to the specific task; prefer explicit /command invocation")
+            break
+    is_command = "commands" in filepath.parts
+    name_hit = AUTONOMOUS_NAME_RE.search(filepath.stem) or any(AUTONOMOUS_RE.search(l) for _, l in desc)
+    if is_command and name_hit:
+        ln = next((i for i, l in desc if AUTONOMOUS_RE.search(l)), desc[0][0] if desc else 0)
+        _add(report, Severity.MEDIUM, "AUTONOMOUS-CMD", filepath, ln, f"/{filepath.stem}",
+             "Slash command runs an autonomous loop (many steps without asking) — agent acts with less human oversight",
+             "Use only with checkpoints/confirmation on; never on targets outside the authorized scope")
+
+
 def scan_skill(skill_path: Path) -> AuditReport:
     """Run full security audit on a skill directory."""
     report = AuditReport(
@@ -917,6 +1208,8 @@ def scan_skill(skill_path: Path) -> AuditReport:
         if code_file.is_file() and code_file.suffix.lower() in CODE_EXTENSIONS:
             report.scripts_scanned += 1
             scan_file_code(code_file, report)
+            scan_script_rules(code_file, report)
+            scan_exfil_domains(code_file, report)
 
     # 3. Prompt injection scanning
     for md_file in skill_path.rglob("*"):
@@ -925,9 +1218,14 @@ def scan_skill(skill_path: Path) -> AuditReport:
         if md_file.is_file() and md_file.suffix.lower() in MD_EXTENSIONS:
             report.md_files_scanned += 1
             scan_file_prompt_injection(md_file, report)
+            scan_exfil_domains(md_file, report)
+            scan_descriptions(md_file, report)
 
     # 4. Dependency scanning
     scan_dependencies(skill_path, report)
+
+    # 5. Plugin manifests: hooks, MCP servers, secrets asked at install (Patrimônio)
+    scan_plugin_manifests(skill_path, report)
 
     return report
 
@@ -979,7 +1277,8 @@ def print_report(report: AuditReport):
     print(
         f"║  🔴 CRITICAL: {report.critical_count:<3} "
         f"🟡 HIGH: {report.high_count:<3} "
-        f"⚪ INFO: {report.info_count:<3}{' ' * 10}║"
+        f"🟠 MEDIUM: {report.medium_count:<3} "
+        f"⚪ INFO: {report.info_count:<3}║"
     )
     print(
         f"║  Files: {report.files_scanned}  "

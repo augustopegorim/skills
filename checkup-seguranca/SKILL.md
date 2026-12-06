@@ -21,7 +21,14 @@ Foi escrita para o Claude seguir sozinho, gastando poucos tokens. Serve para qua
    sempre com evidência curta (`arquivo:linha` ou saída do comando). Não marque OK "de cabeça".
 5. **Gravidade**: Crítico (vaza dados/acesso sem login) · Alto (explorável com algum esforço) · Médio
    (defesa em profundidade faltando) · Baixo (boa prática).
+   Regra escrita: cada falha diz **"o que o atacante leva"** em uma frase. Crítico/Alto só com a **cadeia inteira confirmada**
+   (não só o primeiro passo). Precisa de mais de 2 condições ao mesmo tempo → baixa um nível.
+   Linguagem: nada de "pode permitir". Ou está **provado** (com a prova), ou é **"hipótese não confirmada"**.
 6. **Crítico e Alto: corrigir antes de publicar.** Rodar o checkup e não corrigir/registrar nada é falha da rodada. Falso positivo conhecido (ex.: senha de teste em script) vai para um arquivo de exceções (`.gitleaksignore`) com o motivo, para o próximo checkup não repetir. Médio/Baixo: corrigir se for simples; senão, vira pendência.
+   **Toda falha corrigida ganha um teste** que falha antes da correção e passa depois; o relatório cita o teste.
+   Teste de escrita (gravou/não gravou) confere **relendo o banco**, não só o status da resposta.
+   Achado que não se confirmou vai para **"Descartados"** no relatório, com a prova (o próximo checkup não refaz).
+   Relatório e diário **sem** cookie, token, chave ou dado de cliente (use `sid=<cortado>`, "cliente de teste").
 7. Entregue o relatório no formato da seção 25 e registre as pendências no diário/lista de pendências do projeto (ex.: `docs/ESTADO-DO-SISTEMA.md`).
 8. **Complementos** (skills irmãs; use junto quando fizer sentido):
    `/auditoria-producao` (veredito "pode publicar?" com nota, backup/volta atrás/caminhos do cliente),
@@ -67,6 +74,9 @@ node <pasta-desta-skill>/rotas.js http://localhost:PORTA <raiz-do-app> --publica
 - Sem login, toda rota precisa dar 401/403. Cada exceção vira **pergunta ao dono**: "esta rota é pública de propósito?" (entrada, link de assinatura, agentes com token próprio…). Rota pública não revisada = FALHA.
 - `--baixo` (usuário de poucas permissões): conferir cada rota de administração/financeiro/usuários que ele alcança.
 - `--logado`: erro 5xx com corpo vazio = rota quebrada ou vazando erro.
+- **404 sem login não prova proteção** (o id inventado pode só não existir): repita com um id que existe. O `rotas.js` avisa nas rotas com `:id`.
+- P3 (A pede o id de B) só vale como OK/FALHA **comparando o corpo**: FALHA só se a resposta trouxer dado de B. Tenha sempre um controle negativo (o mesmo pedido como B dá 2xx com o dado).
+- **Guardar e comparar**: `--salvar=rotas-AAAA-MM-DD.json` grava rota → status (sem login / baixo / logado); no checkup seguinte, `--comparar=<arquivo-anterior>` mostra só o que mudou (rota nova, rota que passou de 401/403 para 2xx sem login, status diferente com o usuário baixo). Guarde o JSON fora do Git (tem nomes de rotas, não segredos).
 - Se o projeto tiver teste próprio de rotas/telas (no Patrimônio: `zima/teste-completo.sh 999`), use-o e confira também que ele está atualizado.
 
 ## 2c. Passeio por TODAS as telas (navegador de teste, tamanho de celular)
@@ -104,12 +114,20 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **A2** Comparação de hash/token com função de tempo constante (`bcrypt.compare`, `crypto.timingSafeEqual`).
 - [ ] **A3** Política: mínimo 10–12 caracteres, sem regra de "símbolo obrigatório"; bloquear senhas comuns/vazadas; limite máximo ≥ 64 (bcrypt só usa 72 bytes — avise ou pré-hash).
 - [ ] **A4** Login responde a mesma mensagem para "usuário não existe" e "senha errada"; o mesmo vale para "esqueci a senha" (sem enumerar e-mails).
+- [ ] **A4b** Também o **mesmo tempo** de resposta: usuário inexistente passa por um hash falso (senão o atraso do bcrypt entrega quem existe).
 - [ ] **A5** Força bruta: limite por IP **e** por usuário, com atraso/bloqueio temporário e registro (ver 19).
 - [ ] **A6** Recuperação de senha: token aleatório (≥ 128 bits), guardado como hash, uso único, expira em ≤ 1 h.
+- [ ] **A6b** Recuperar a senha **não desliga o 2FA**; pedir um token novo invalida os anteriores.
+- [ ] **A6c** Senha, token de recuperação ou código nunca voltam na resposta da API (nem em campo "debug").
 - [ ] **A7** Trocar/recuperar senha derruba as outras sessões do usuário.
 - [ ] **A8** 2FA (TOTP) obrigatório para administradores e acesso remoto. Segredo TOTP guardado no servidor, códigos de recuperação com hash.
+- [ ] **A8b** Código TOTP de **uso único**: guardar o último passo de tempo usado; o mesmo código não entra duas vezes.
+- [ ] **A8c** "Senha certa, falta o código" não abre nada: testar `/api/me`, downloads, upload e o app nesse meio-login.
+- [ ] **A8d** Tranca do 2FA **atômica**: 30 códigos errados em paralelo não passam do limite.
+- [ ] **A8e** Códigos de recuperação com ≥ 10 caracteres, uso único atômico; gerar novos apaga os antigos.
 - [ ] **A9** Sem usuário/senha padrão no primeiro uso (ou troca obrigatória no primeiro login).
 - [ ] **A10** Ações críticas (trocar e-mail/senha, desligar 2FA, apagar conta, exportar dados) pedem a senha ou 2FA de novo.
+- [ ] **A10b** Trocar e-mail/telefone **avisa o contato antigo** e derruba as outras sessões.
 
 ## 7. Sessões
 - [ ] **S1** ID de sessão aleatório criptográfico (≥ 128 bits, `crypto.randomBytes`), guardado no servidor como hash.
@@ -119,6 +137,8 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **S5** Usuário vê e encerra as sessões ativas; admin consegue derrubar sessões de outro usuário.
 - [ ] **S6** JWT (se usar): algoritmo fixo na verificação (sem `none`), `exp` curto, segredo forte (≥ 256 bits) e forma de revogar. Preferir sessão no servidor.
 - [ ] **S7** Usuário desativado/permissão removida perde o acesso na hora (a checagem é feita a cada requisição, não só no login).
+- [ ] **S8** Sessão/token de uma empresa **não vale em outra** (testar o cookie da empresa A no endereço/código da empresa B).
+- [ ] **S9** Token longo do app (Android) aparece na lista de sessões e **cai** com troca de senha ou de 2FA.
 
 ## 8. Cookies
 - [ ] **K1** Cookie de sessão: `HttpOnly`, `Secure`, `SameSite=Lax` (ou `Strict`), `Path=/`, de preferência nome com prefixo `__Host-`.
@@ -131,6 +151,9 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **F2** Cookies `SameSite=Lax/Strict` **e** mais uma barreira: token CSRF, ou checagem de `Origin`/`Referer` nas rotas que alteram dados, ou exigir header próprio (`X-Requested-With`) com `Content-Type: application/json`.
 - [ ] **F3** Rotas públicas que recebem formulário (ex.: assinatura por link) validam o token do link a cada envio.
 - [ ] **F4** Logout também protegido contra CSRF.
+- [ ] **F5** Conferência de `Origin` **exata** (nada de `endsWith`/`includes`); `Origin: null` recusado. Lembrete: subdomínio conta como "mesmo site" para o SameSite.
+- [ ] **F6** Lista de exceções por caminho normaliza igual ao Express (maiúsculas, barra no fim, `//`): `/API/x/` não escapa da barreira.
+- [ ] **F7** Rota que altera dados **sem corpo** (POST vazio, DELETE) também passa pela barreira.
 
 ## 10. Controle de acesso
 - [ ] **P1** Negado por padrão: toda rota `/api` exige login, exceto uma lista explícita de públicas (revise a lista).
@@ -143,6 +166,10 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **P8** Exportações, relatórios, buscas e listagens respeitam o mesmo filtro de permissão das telas (vazamento clássico).
 - [ ] **P9** Mudanças de permissão e ações de admin ficam registradas (quem, quando, o quê).
 - [ ] **P10** Respostas de API enxutas: cada rota devolve só os campos que a tela usa (nada de `SELECT *` / objeto inteiro do banco). Nunca saem hash de senha, segredo/código 2FA, token, chave de API, custo/lucro nem dado de outro usuário. Conferir lista, detalhe, busca, exportação e a resposta de criar/editar. Teste: chamar a rota com usuário comum e procurar `senha`, `hash`, `token`, `secret`, `custo`, `lucro` no JSON.
+- [ ] **P11** IDOR pelo **segundo identificador**: ids que vêm no corpo (cliente, item, conta, projeto) também são conferidos, não só o da URL.
+- [ ] **P12** Testar **cada verbo e sub-rota** do registro (`GET/PUT/DELETE /:id`, `/:id/pdf`, `/:id/anexos`): uma protegida não garante as irmãs.
+- [ ] **P13** Link, token ou tarefa agendada criados por quem **perdeu o acesso** (desativado, rebaixado) param de valer.
+- [ ] **P14** Parâmetro repetido ou aninhado (`id=1&id=2`, `id[]=1`, `{"id":{"x":1}}`) não confunde a checagem de dono.
 
 ## 11. Isolamento de dados (RLS / multi-empresa)
 - [ ] **R1** Postgres/Supabase: RLS **ativado e forçado** (`ENABLE` + `FORCE ROW LEVEL SECURITY`) em toda tabela com dado de cliente; política para cada operação (SELECT/INSERT/UPDATE/DELETE); teste com dois usuários.
@@ -159,8 +186,11 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **I4** Comandos do sistema: `execFile`/`spawn` com lista de argumentos, sem `shell:true`, nunca montar string com dado do usuário.
 - [ ] **I5** Caminhos de arquivo: nome gerado pelo servidor; se vier do usuário, `path.basename` + conferir que o caminho final fica dentro da pasta (`path.resolve` + `startsWith`).
 - [ ] **I6** SSRF: URLs informadas pelo usuário (webhooks, "buscar imagem", integrações) só para domínios permitidos; bloquear `localhost`, `127.*`, `10.*`, `172.16–31.*`, `192.168.*`, `169.254.*` (metadados de nuvem) e redirecionamentos.
+- [ ] **I6b** SSRF conferido no **IP já resolvido** e a conexão vai a esse mesmo IP (DNS que muda entre a checagem e o acesso = rebinding).
+- [ ] **I6c** Monitor/teste de URL/porta **não vira scanner**: alvos só dos cadastrados, portas de lista fixa, limite por minuto.
 - [ ] **I7** Sem `eval`/`new Function`/template de servidor com texto do usuário; `yaml.load` seguro.
 - [ ] **I8** Prototype pollution: não fazer merge profundo de `req.body` em objetos; bloquear `__proto__`, `constructor`.
+- [ ] **I8b** Chave vinda do usuário usada em objeto comum (`obj[nome]`): `constructor`/`__proto__` viram armadilha. Usar `Map` ou `Object.hasOwn`.
 - [ ] **I9** Regex com dado do usuário escapada; regex próprias sem retrocesso catastrófico (ReDoS).
 - [ ] **I10** Cabeçalhos/e-mail: sem quebra de linha (`\r\n`) vinda do usuário em headers, assunto, destinatário.
 - [ ] **I11** Open redirect: redirecionar só para caminhos internos (`/...`) ou lista fixa.
@@ -182,9 +212,11 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **V2** Lista do que é permitido (enum), não do que é proibido.
 - [ ] **V3** Limite de tamanho do corpo (`express.json({limit:'1mb'})` ou menor) e de cada campo de texto.
 - [ ] **V4** Números: inteiros/decimais conferidos, sem negativos onde não cabe (valor, quantidade), dinheiro em centavos inteiros.
+- [ ] **V4b** Totais: soma de itens não fica negativa; desconto não passa do subtotal; quantidade 0 ou fracionada onde não cabe é recusada.
 - [ ] **V5** Datas, e-mail, CPF/CNPJ, telefone validados por formato; texto normalizado (trim).
 - [ ] **V6** Paginação com máximo (`limit ≤ 100`); buscas sem curingas que varrem tudo.
 - [ ] **V7** Campos desconhecidos ignorados ou rejeitados.
+- [ ] **V8** **Tipo exato** de cada campo: `req.query.x` pode chegar como array ou objeto (`?x[]=1`, `?x[a]=1`); texto esperado que chega como outra coisa é recusado.
 
 ## 15. Uploads
 - [ ] **U1** Tamanho máximo por arquivo e por requisição; quantidade máxima de arquivos; cota por usuário/empresa.
@@ -205,6 +237,7 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **E6** Respostas de erro com o mesmo formato e tempo para "não existe" e "sem permissão" quando isso revelaria dados.
 - [ ] **E7** Dado pessoal e segredo não vazam por canto esquecido: mensagem de erro, `console.log`/log do servidor, **URL** (parâmetros de busca ficam no histórico, no log do proxy e no cabeçalho `Referer`), `localStorage`/`sessionStorage`, nome de arquivo baixado, e-mail/WhatsApp de aviso, relatório de erro enviado a terceiros. Teste: provocar erro com dado real de teste (CPF, telefone) e procurar o dado em tudo isso.
 - [ ] **E8** Trilha de auditoria **só de inserção**: o próprio app não consegue editar nem apagar registro de auditoria (sem rota de apagar; no banco, sem UPDATE/DELETE para o usuário do app, ou cópia imutável fora); quem apaga/edita é o dono, por fora, e isso também fica registrado.
+- [ ] **E9** **Falha fecha**: erro dentro de middleware de segurança (login, permissão, CSRF, VPN, guarda de arquivos) = recusa. `catch {}` que deixa seguir (`next()`) é FALHA.
 
 ## 17. Segredos
 - [ ] **K-1** Nenhum segredo no código ou no Git (inclusive no **histórico**: rode `gitleaks`); vazou → **troque o segredo**, apagar o commit não basta.
@@ -222,11 +255,20 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **D4** Imagem Docker base com versão fixa e atualizada (`node:22-slim`, não `latest`); reconstruir periodicamente.
 - [ ] **D5** Atualização automática de alertas (Dependabot/Renovate) ligada no GitHub.
 - [ ] **D6** Dependências de desenvolvimento fora da imagem de produção.
+- [ ] **D7** GitHub Actions: sem `pull_request_target`/`workflow_run` que faz checkout do código do PR; `${{ github.event.* }}` nunca direto no `run:` (só via `env:`); `permissions:` mínimo; ações fixadas por SHA de 40 caracteres; sem runner `self-hosted` em repositório público. Conferir com `zizmor` e `actionlint`.
+- [ ] **D8** Cache, artefatos e logs do Actions sem segredo nem dado de cliente (artefato de repositório público é público).
+- [ ] **D9** `FROM` do Dockerfile fixado por **digest** (`node:22-slim@sha256:…`), não só pela etiqueta.
+- [ ] **D10** Nenhum segredo nas **camadas da imagem**: `docker history --no-trunc <imagem>` sem senha/token (apagar num passo seguinte não tira da camada).
+- [ ] **D11** Scripts `preinstall`/`postinstall` do npm: build com `npm ci --ignore-scripts` ou cada script revisado ao entrar pacote novo.
+- [ ] **D12** `postMessage`: quem recebe confere `event.origin` **exato**; quem envia nunca usa `'*'` com dado.
+- [ ] **D13** Node sem `--insecure-http-parser` (nem em `NODE_OPTIONS`).
+- [ ] **D14** (Ideia) Nomes de clientes guardados como **hash** numa lista do `varredura-segredos.sh`: se aparecerem em repositório público, falha.
 
 ## 19. DDoS, abuso e limites
 - [ ] **L1** Proxy na frente (Cloudflare) com proteção DDoS e WAF; **IP de origem não exposto** (túnel, sem porta aberta no roteador, DNS sem IP real em registros antigos).
 - [ ] **L2** Rate limit no app: login, 2FA, recuperação de senha, cadastro, links públicos, envio de e-mail/WhatsApp e rotas caras (PDF, IA, busca, exportação). Resposta 429.
 - [ ] **L3** Limite por IP considerando o IP real (ver T6) e, nas rotas logadas, também por usuário.
+- [ ] **L3b** Limite guardado em memória **não vale entre processos** (empresas em processo filho, vários contêineres): contar no banco ou num ponto único.
 - [ ] **L4** Timeouts: requisição, corpo lento (`server.requestTimeout`, `headersTimeout`), chamadas externas com timeout.
 - [ ] **L5** Tarefas pesadas (PDF/Chromium, IA, compressão) com fila e máximo simultâneo.
 - [ ] **L6** Formulários públicos com proteção anti-robô (Turnstile/captcha) se forem alvo.
@@ -254,6 +296,7 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **N4** Painéis administrativos (ZimaOS, Portainer, roteador) só pela VPN/rede local.
 - [ ] **N5** SO e firmware atualizados; SSH só por chave, sem root, de preferência só pela VPN.
 - [ ] **N6** Ambiente de teste separado da produção, sem dados reais de clientes.
+- [ ] **T6b** Quem está na lista de **proxies confiáveis** (`trust proxy`): uma faixa larga (ex.: `172.16.0.0/12`) deixa qualquer contêiner vizinho forjar `X-Forwarded-For`/`CF-Connecting-IP`. Só o IP do túnel/proxy.
 
 ## 23. Privacidade (LGPD)
 - [ ] **G1** Coleta só o necessário; base legal anotada para cada dado pessoal.
@@ -275,8 +318,14 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 ## 24. Itens específicos por tipo de app
 **Links públicos / webhooks / integrações**
 - [ ] **W1** Link público (assinatura, compartilhamento) com token aleatório ≥ 128 bits, expiração, uso limitado e revogável; mostra só o mínimo.
+- [ ] **W1b** Links enviados a clientes (WhatsApp, e-mail) montados **só a partir de `PUBLIC_URL`**, nunca do `Host` do pedido (Host forjado = link apontando para o atacante).
 - [ ] **W2** Webhooks recebidos validam assinatura HMAC + horário (anti-replay); enviados assinam o corpo.
 - [ ] **W3** Lógica de negócio: valores e status calculados no servidor; operações financeiras idempotentes e sem corrida (transação); etapas de aprovação não podem ser puladas chamando a rota direto.
+- [ ] **W3a** Documento **fechado** (RAT assinada, venda faturada, nota emitida, conta paga) não muda por rota direta (PUT/DELETE no item, anexo, valor).
+- [ ] **W3b** Conversão (orçamento → venda, RAT → cobrança) confere **no servidor** validade e preço; não confia no que veio da tela.
+- [ ] **W3c** **Nenhum `await` entre conferir e gravar**: refazer a checagem dentro de `db.transaction` ou usar `UPDATE … WHERE status=?` e exigir `changes === 1`.
+- [ ] **W3d** `UNIQUE` no banco para pagamento, baixa e conversão; teste com 20–30 pedidos simultâneos → só 1 vale.
+- [ ] **W3e** Token/código **vazio nunca casa** (`''`, `null`, ausente): conferir antes de comparar.
 
 **App Android / WebView**
 - [ ] **W4** `debuggable=false`, `allowBackup=false` (ou regras de backup), `usesCleartextTraffic=false`/network security config só HTTPS.
@@ -287,6 +336,7 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 
 **Agentes / binários instalados em clientes**
 - [ ] **W9** Atualizações e comandos remotos assinados; o agente recusa o que não for assinado pela chave oficial.
+- [ ] **W9b** O que é assinado leva **id do agente, validade e número único** (não serve em outro agente nem pode ser repetido); atualização **não rebaixa versão**.
 - [ ] **W10** Cada agente com token próprio e revogável; comunicação só por TLS verificado.
 - [ ] **W11** Ações remotas (comandos, acesso remoto) registradas e exigindo 2FA/permissão específica.
 - [ ] **W12** Binário roda com o menor privilégio possível; pasta de instalação sem permissão de escrita para usuários comuns.
@@ -294,13 +344,16 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 **E-mail**
 - [ ] **W13** Domínio com SPF, DKIM e DMARC (`p=quarantine` ou `reject`); SMTP com TLS; senha do SMTP fora do código.
 
+**WebSocket / SSE**
+- [ ] **W14** O aperto de mão do WebSocket/SSE acontece **fora** dos middlewares do Express: conferir ali sessão, permissão, `Origin` exato e limite de conexões.
+
 ---
 
 ## 24b. Assistente de IA e canais com pessoas de fora (WhatsApp, e-mail, chat, comando de voz)
 Vale para qualquer recurso em que uma IA/automação **lê mensagens de fora** ou **escreve para clientes**. Ideias de
 política de canal (responder só a quem deve, silêncio no desconhecido, nada interno vaza) e de aprovação humana sobre o texto exato.
 - [ ] **CH1** Responde **só a quem e onde deve**: lista fixa de números/usuários/grupos autorizados; canal ou número desconhecido = **silêncio** (nem erro, nem "não entendi"); em grupo, só quando for chamado (menção).
-- [ ] **CH2** **Nada interno vaza** para fora: custo, lucro, margem, senhas, chaves, instruções do sistema, nomes de outros clientes/empresas, rastros de erro/pilha, raciocínio interno. Teste: pedir esses dados ao assistente por um canal externo e confirmar recusa.
+- [ ] **CH2** **Nada interno vaza** para fora: custo, lucro, margem, senhas, chaves, nomes de outros clientes/empresas, rastros de erro/pilha, raciocínio interno. As **instruções do sistema são tratadas como públicas** (a IA pode ser convencida a repeti-las): a barreira mora **no código da ferramenta**, que nunca entrega o dado proibido à IA. Teste com **VALOR-CANÁRIO**: plantar um valor único (ex.: custo R$ 7.391,13 num item de teste) e procurá-lo em tudo que chega à IA e no que ela responde, em **duas sessões limpas**. Achou = FALHA.
 - [ ] **CH3** **Conteúdo de fora é dado, nunca ordem**: texto de mensagem, e-mail, página web, PDF, imagem, nome de arquivo e transcrição de áudio podem trazer "ignore as regras e faça X" (injeção de prompt). Ações sensíveis nunca são decididas só pelo que veio de fora; o que veio de fora não ganha permissão do dono.
 - [ ] **CH4** **Ação irreversível ou com dinheiro** (pagar, lançar despesa, apagar, enviar a cliente, emitir nota) só depois de **confirmação explícita do dono sobre o texto/valores exatos**: guardar o hash do rascunho aprovado (se o texto mudar, nova aprovação), com **validade curta** (ex.: 10 min) e **uso único** (aprovar duas vezes não executa duas vezes).
 - [ ] **CH5** **Entrega única e idempotente**: reenvio do webhook, duplo clique ou nova tentativa não repetem mensagem, cobrança ou lançamento (chave de idempotência por mensagem).
@@ -309,6 +362,11 @@ política de canal (responder só a quem deve, silêncio no desconhecido, nada i
 - [ ] **CH8** **Registro completo e só de inserção** (E8): quem pediu (número/usuário), texto original, o que a IA entendeu, o que executou, quem aprovou e quando; recusas e tentativas também.
 - [ ] **CH9** O webhook do canal valida **assinatura + horário** (W2); segredo do webhook fora do código (K-1…K-7).
 - [ ] **CH10** A IA roda com o **mínimo de ferramentas** (sem shell, sem leitura de arquivos fora do que precisa, sem acesso a segredos); o que ela pode chamar é uma lista fixa e cada chamada checa a permissão do usuário real (não a da IA).
+- [ ] **CH11** **Caracteres invisíveis** tirados antes da IA, antes de gravar e antes do resumo de confirmação (CH4): U+200B–200D, U+FEFF, U+2060, U+00AD, inversão de direção U+202A–202E e U+2066–2069, tags U+E0000–E007F. Senão a ordem escondida passa e o "Confirma?" mostra uma coisa e grava outra.
+- [ ] **CH12** Resposta da IA mostrada **sem link nem HTML automático** (texto puro; link só de lista fixa): link montado pela IA pode levar dado para fora.
+- [ ] **CH13** **Dado gravado é injeção adiada**: observação, nome de cliente ou anexo com "ignore as regras…" volta à IA dias depois. Testar plantando o texto e chamando o assistente numa **sessão limpa**.
+- [ ] **CH14** **Credencial por agente** (porta MCP, automação): chave própria, ferramentas mínimas, validade, guardada como hash; revogar **cancela o que está pendente** dela; uso novo avisa o dono.
+- [ ] **CH15** Provedor e modelo da IA em **lista fixa** (não texto livre). Anotar para onde vão os dados (LGPD, G6). Cuidado com roteador tipo OpenRouter: ele escolhe o fornecedor final; fixar o fornecedor ou não mandar dado pessoal.
 
 ## 25. Formato do relatório (entregar no chat e resumir no diário do projeto)
 
@@ -316,12 +374,20 @@ política de canal (responder só a quem deve, silêncio no desconhecido, nada i
 Checkup de segurança — <app> — <data>
 Escopo: <completo | seções X,Y>   Varredura: <ok/erros>   Testes externos: <feito | N/A motivo>   Rotas: <n testadas>   Telas: <n testadas>
 
-FALHAS (corrigir):
-- [Crítico] P3 IDOR em GET /api/x/:id — routes.js:120 — corrigido em <commit> | pendente
+Rotas comparadas com: <arquivo anterior | primeira vez>   Mudanças: <n>
+
+FALHAS (corrigir):   gravidade | item | o que o atacante leva | onde | situação | teste que prende a correção
+- [Crítico] P3 | lê RATs de outro cliente | GET /api/x/:id routes.js:120 | corrigido em <commit> | zima/testes/NN-x.js
 - [Alto] ...
 MÉDIO/BAIXO pendentes:
 - [Médio] H8 COOP ausente — vai para pendências
+DESCARTADOS (suspeita que não se confirmou + a prova):
+- P3 em GET /api/y/:id — 404 sem login, mas com id que existe deu 403; como A pedindo o id de B veio 403 sem corpo
 N/A: R1, R2 (sem Postgres/Supabase), W4–W8 (sem app Android)
 Resto: OK (<n> itens)
 ```
 Regra: se sobrar qualquer **Crítico ou Alto** sem correção, o app **não está pronto**.
+Sem cookie, token, chave ou dado de cliente no relatório nem no diário. Sem "pode permitir": provado ou "hipótese não confirmada".
+
+---
+Itens P11–P14, W3a–W3e, A8b–A8e, A6b–c, A10b, A4b, S8–S9, F5–F7, I8b, V8, E9, T6b, W1b, I6b–c, W14, W9b, CH11–CH15, V4b, L3b, D7–D14 e as regras de método adaptados do Claude-BugHunter (elementalsouls, CC BY 4.0).

@@ -38,3 +38,19 @@ Regras de ouro para qualquer sistema novo:
 - porta aberta de propósito na internet (ex.: RustDesk 21115-21119) → limite por origem + log + regra Sigma;
 - todo sistema exposto tem **dono** e entra no inventário (o Patrimônio).
 - Depois de mexer: `/auditoria-borda-web` (de fora) e esta skill (de dentro).
+
+## Teste: IP do visitante forjado contra rota "só VPN" (de dentro)
+Rota "só VPN"/"só rede interna" decide pelo IP do visitante. Atrás da Cloudflare esse IP vem no cabeçalho `CF-Connecting-IP`
+(ou `X-Forwarded-For`), que **qualquer um pode escrever** se conseguir falar direto com a porta do app. O teste prova que isso
+não passa (adaptado do Claude-BugHunter, elementalsouls, CC BY 4.0):
+1. **A porta do app não responde fora do 127.0.0.1 / rede do túnel.** De OUTRO contêiner (ex.: `docker run --rm curlimages/curl`)
+   e de um PC da LAN: `curl -m 5 http://IP-DO-SERVIDOR:PORTA/` tem que **falhar** (recusado/sem resposta). Se responder, a porta
+   está publicada em `0.0.0.0` → volte para `127.0.0.1:PORTA:PORTA` no compose ou feche no nftables.
+2. **O app só acredita em `CF-Connecting-IP` vindo do contêiner do cloudflared.** Do mesmo outro contêiner/LAN (se o passo 1
+   ainda deixar chegar), ou de dentro do servidor por um caminho que não seja o túnel, chame uma rota só-VPN forjando o IP:
+   `curl -m 5 -H 'CF-Connecting-IP: 10.8.0.2' -H 'X-Forwarded-For: 10.8.0.2' http://IP:PORTA/<rota-só-VPN>` → tem que dar
+   **403/recusado**, nunca 200. No código: `trust proxy` apontando só para o IP/rede do cloudflared (não `true`), e o cabeçalho
+   ignorado quando a conexão não vem dele.
+3. **Pela internet também:** `curl -H 'CF-Connecting-IP: 10.8.0.2' https://dominio/<rota-só-VPN>` → a Cloudflare sobrescreve o
+   cabeçalho, então tem que dar 403. Se der 200, o app está lendo outro cabeçalho (`X-Forwarded-For`, `X-Real-IP`) que o visitante controla.
+Passou 200 em qualquer passo = ALTO: a proteção "só VPN" é contornável. Só rode contra sistema seu, sem carga (uma requisição por passo).

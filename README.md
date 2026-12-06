@@ -8,6 +8,7 @@ Skills usadas em todos os projetos. Toda skill de terceiros entra **só depois d
 | `checkup-seguranca` | `/checkup-seguranca` | Checkup de segurança completo ao terminar um app (lista + `varredura.sh`); seção 24b nova para assistente de IA/WhatsApp com gente de fora |
 | `grill-me` / `grilling` | `/grill-me` | Entrevista para afinar uma ideia antes de construir; agora oferece gravar glossário do negócio e decisões (ADR) |
 | `adversarial-reviewer` | `/adversarial-reviewer` | Revisão "hostil" do código antes de publicar |
+| `novo-sistema` | `/novo-sistema` | Começar ou reorganizar um sistema (Balanço, Midermato, Lunamar…) no formato em que a IA trabalha bem: `AGENTS.md` que só roteia, diário, mapa com "se mudar isto, mexe em", ADR, contrato por pasta e `conferir-links.js` (método ICM do icm-architect, MIT) |
 | `skill-security-auditor` | `/skill-security-auditor <pasta ou link>` | Auditar skill/plugin de terceiros antes de instalar (precisa de Python 3) |
 | `claude-automation-recommender` | `/claude-automation-recommender` | Analisa um projeto e sugere automações do Claude Code (hooks, skills, subagentes, MCP); só lê, não altera nada. Rodar uma vez por projeto |
 | `auditoria-producao` | `/auditoria-producao` | **Qualquer projeto:** "posso publicar?" com veredito e nota (bloqueado/arriscado/com ressalvas/pronto) só com evidência local: backup e volta atrás, migração, caminhos do cliente, dado que não pode vazar. Complementa o checkup de segurança (ideia do ECC/MIT, reescrita) |

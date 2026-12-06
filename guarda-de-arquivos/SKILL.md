@@ -44,6 +44,29 @@ Atalhos (`PRESETS` em `uploadguard-core.js`): `fotos`, `fotos_audio`, `comprovan
 6. Teste de fumaça sem servidor: `node modulo/fixtures-guarda.js --rodar` (deve terminar em `TUDO CERTO`; sem `node-forge` instalado, os testes de certificado são pulados). Depois copie e adapte `exemplos/teste-*.js` para as rotas reais do sistema (precisam de Chromium para gerar foto/voz de verdade).
 7. Painel (opcional): rota admin que devolve `UG.stats` e `UG.recent()`, com botão de `UG.selftest()` (prova que o isolamento está valendo: gravar/ler fora/processo/thread devem dar `ERR_ACCESS_DENIED`).
 
+## Portas de entrada esquecidas (inventário: faça ao instalar e ao revisar)
+A guarda só protege a rota que passa por ela. Procure no código **toda** entrada de arquivo e confira que cada uma chama `UG.*`:
+```
+grep -rnE "multer\(|express\.raw|Buffer\.from\([^)]*['\"]base64|arrayBuffer\(\)|\.pipe\(fs\.createWriteStream" --include=*.js . | grep -v node_modules
+```
+As que mais escapam: **mídia baixada** de WhatsApp, e-mail (anexos), Paperless, agentes de monitoramento ou qualquer `fetch` que
+grava o que veio de fora; `express.raw`/corpo cru; imagem ou PDF que chega em base64 dentro de JSON. Baixado de fora também é
+arquivo de usuário: `await UG.inspect(buf, { allow: ... })` antes de gravar.
+
+## Nome original do arquivo
+Antes de virar metadado, nome no disco ou `Content-Disposition`: tirar caracteres de controle (`\x00-\x1f`, `\x7f`) e os de
+direção/invisíveis (**U+202E** e família `U+200B–U+200F`, `U+202A–U+202E`, `U+2066–U+2069`: `fatura\u202Efdp.exe` aparece como
+`fatura exe.pdf`), e limitar o tamanho. No download, mande o nome codificado:
+`Content-Disposition: attachment; filename="nome-ascii.pdf"; filename*=UTF-8''<encodeURIComponent(nome)>` (nunca o nome cru entre aspas).
+No disco, o nome é sempre gerado pelo sistema, nunca o do usuário.
+
+## O dia em que houver conversor (ffmpeg, ImageMagick, LibreOffice, Ghostscript)
+Hoje a guarda não decodifica nada. Se um dia entrar um conversor (miniatura de vídeo, PDF→imagem, docx→PDF):
+- só **depois** da guarda aprovar o arquivo, num processo/contêiner **sem rede**, com tempo e memória limitados e pasta temporária própria;
+- ffmpeg com `-protocol_whitelist file,pipe` e formato de entrada fixado (`-f`); **recusar `.m3u8`/HLS, `concat:` e listas** (puxam arquivo/URL de fora);
+- ImageMagick com `policy.xml` que desliga `MVG`, `MSL`, `URL`, `EPHEMERAL`, `TEXT`, `PS/EPS/PDF` (se não for o caso) e limita recursos;
+- LibreOffice em modo `--headless` sem macros, com perfil descartável e sem rede.
+
 ## Lições aprendidas (leia antes de ligar em produção)
 - **Fotos de celular têm EXIF com orientação.** Por isso a foto regravada mantém um EXIF mínimo só com a rotação; sem isso as fotos aparecem deitadas.
 - **Foto em movimento (Samsung/Google)** tem vídeo MP4 colado depois do fim do JPEG (e, no Samsung, um bloco `SEFH…SEFT`). A guarda **aceita**: confere o vídeo e o bloco, **descarta os dois** e guarda só a foto. Qualquer outra coisa depois do fim do JPEG continua recusada. O formato Samsung SEF foi montado de memória e testado com arquivo sintético: se uma foto real for recusada, olhe `motionTrailer` em `uploadguard-docs.js`.
@@ -55,6 +78,11 @@ Atalhos (`PRESETS` em `uploadguard-core.js`): `fotos`, `fotos_audio`, `comprovan
 
 ## Limites conhecidos (não prometa mais do que isso)
 O servidor **não decodifica** áudio/vídeo/imagem: defeito de decodificador do navegador continua possível (por isso JBIG2/JPEG2000 em PDF são recusados e áudio é conferido por estrutura). Imagens de PDF em CCITT/LZW/RunLength e fontes embutidas não são lidas. DWG: o interior é comprimido e não é lido (só cabeçalho, tamanho e assinaturas longas de programa embutido). Macro em `.doc`/`.ppt` é detectada pelo nome das pastas (VBA/Macros). MP3/AAC baixados pela metade (último quadro cortado) são recusados. Texto com trecho de PHP/script/HTML é recusado mesmo sendo legítimo (scripts de terminal `.sh/.ps1/.bat` passam). A rede é bloqueada só dentro do processo (ver Lições).
+**Pendência (06/12/2026): link simbólico dentro de ZIP/Office/ODF não é recusado.** O leitor (`checkZip` em `uploadguard-docs.js`)
+recusa `../`, caminho absoluto e letra de unidade, mas não lê os atributos externos da entrada (offset 38 do índice; tipo
+`0xA000` nos 16 bits de cima = link simbólico quando o ZIP foi feito no Unix). Hoje o sistema não extrai o ZIP no disco, então
+não há dano direto; se um dia extrair, ou para fechar a porta: recusar entrada com `(b.readUInt32LE(p + 38) >>> 16 & 0xF000) === 0xA000`
+e incluir um caso malicioso em `fixtures-guarda.js`. Corrigir primeiro no Patrimônio e copiar para cá.
 
 ## Como adicionar um tipo novo
 1. `detectDoc` em `uploadguard-docs.js`: reconhecer pelo conteúdo (assinatura de bytes).
