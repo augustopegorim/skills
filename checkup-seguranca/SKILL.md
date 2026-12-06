@@ -247,6 +247,7 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **K-5** Cada chave com o mínimo de permissão e, se possível, restrita por domínio/IP; chaves diferentes por ambiente.
 - [ ] **K-6** Arquivos de chave com permissão restrita (`chmod 600`) e fora de volumes públicos.
 - [ ] **K-7** Lista de onde cada segredo é usado e como trocá-lo (rotação) sem derrubar o sistema.
+- [ ] **K-8** **Pós-quântica (regra da casa, 06/12/2026):** toda assinatura que comanda programa instalado (atualização, agente, app, token entre sistemas) é **híbrida Ed25519 + ML-DSA-65** e o programa confere as duas; TLS com troca de chaves híbrida (X25519MLKEM768); dados em AES-256-GCM; Node ≥ 24.7 / Go ≥ 1.27. RSA/ECDSA só onde a lei obriga (NF-e, ICP-Brasil), anotado como exceção. Como fazer: skill `/criptografia-pos-quantica`.
 
 ## 18. Dependências e cadeia de fornecimento
 - [ ] **D1** `npm audit --omit=dev` sem High/Critical (ou justificativa escrita); Go: `govulncheck` limpo.

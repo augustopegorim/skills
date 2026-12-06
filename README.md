@@ -8,6 +8,7 @@ Skills usadas em todos os projetos. Toda skill de terceiros entra **só depois d
 | `checkup-seguranca` | `/checkup-seguranca` | Checkup de segurança completo ao terminar um app (lista + `varredura.sh`); seção 24b nova para assistente de IA/WhatsApp com gente de fora |
 | `grill-me` / `grilling` | `/grill-me` | Entrevista para afinar uma ideia antes de construir; agora oferece gravar glossário do negócio e decisões (ADR) |
 | `adversarial-reviewer` | `/adversarial-reviewer` | Revisão "hostil" do código antes de publicar |
+| `criptografia-pos-quantica` | `/criptografia-pos-quantica` | **Regra de todo sistema:** chave pós-quântica — assinatura híbrida Ed25519 + ML-DSA-65 (Node 24 / Go 1.27, sem biblioteca de terceiros), TLS híbrido, AES-256-GCM; exemplos testados em `exemplos/`; exceções só onde a lei obriga (ICP-Brasil) |
 | `novo-sistema` | `/novo-sistema` | Começar ou reorganizar um sistema (Balanço, Midermato, Lunamar…) no formato em que a IA trabalha bem: `AGENTS.md` que só roteia, diário, mapa com "se mudar isto, mexe em", ADR, contrato por pasta e `conferir-links.js` (método ICM do icm-architect, MIT) |
 | `skill-security-auditor` | `/skill-security-auditor <pasta ou link>` | Auditar skill/plugin de terceiros antes de instalar (precisa de Python 3) |
 | `claude-automation-recommender` | `/claude-automation-recommender` | Analisa um projeto e sugere automações do Claude Code (hooks, skills, subagentes, MCP); só lê, não altera nada. Rodar uma vez por projeto |

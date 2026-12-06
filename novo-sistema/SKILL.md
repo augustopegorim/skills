@@ -83,6 +83,13 @@ Ligue num gancho de pré-commit (`.git/hooks/pre-commit` instalado por um script
 Depois, quando o sistema crescer: um **pré-revisão** (como `zima/pre-revisao.js`) que lembra os esquecimentos que já
 custaram tempo naquele sistema (módulo fora do Dockerfile, rota sem permissão, diário/mapa/teste esquecidos).
 
+### 8. Criptografia pós-quântica desde o dia 1 (obrigatório)
+
+Regra da casa (Augusto, 06/12/2026): **todo programa tem chave pós-quântica.** Siga a skill `/criptografia-pos-quantica`:
+assinatura híbrida Ed25519 + ML-DSA-65 em tudo o que comanda programa instalado (atualização, agente, app, token entre sistemas),
+começando já na fase obrigatória (`RequirePQ=1`); Node 24.7+ / Go 1.27+; TLS com X25519MLKEM768; dados em AES-256-GCM; a chave
+nasce uma vez, nunca é sobrescrita, vai para o backup e ganha um ADR. RSA/ECDSA só onde a lei obriga (NF-e, ICP-Brasil), anotado.
+
 ## Conferência final (o "teste da caminhada")
 Faça como uma IA sem memória:
 - Abrindo só `AGENTS.md` + no máximo 2 arquivos, dá para saber **onde estou** e **onde mexer** para o pedido?
