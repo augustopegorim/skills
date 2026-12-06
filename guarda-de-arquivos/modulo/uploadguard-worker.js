@@ -9,6 +9,8 @@
 // de carregar qualquer código da guarda. É defesa em camadas, não uma parede: para isolamento de rede de verdade, rode este worker num
 // contêiner com `network_mode: none`.
 const Module = require('module');
+// sem rede pelos atalhos globais (no Node 24 não há mais a opção --no-experimental-fetch): fetch, WebSocket e cia. somem antes de tudo
+for (const g of ['fetch', 'WebSocket', 'EventSource', 'Request', 'Response', 'Headers', 'FormData']) { try { delete globalThis[g]; } catch { /* não apagável: segue */ } }
 const DENY = new Set(['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises', 'child_process', 'cluster', 'worker_threads', 'vm', 'inspector', 'repl', 'v8', 'wasi', 'trace_events', 'diagnostics_channel']);
 const realRequire = Module.prototype.require;
 Module.prototype.require = function (id) {

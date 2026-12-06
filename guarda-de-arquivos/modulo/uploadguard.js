@@ -1,4 +1,6 @@
 'use strict';
+// Node 24 não aceita mais --no-experimental-fetch (fetch deixou de ser experimental): lá o fetch é apagado dentro do verificador (uploadguard-worker.js)
+const NO_FETCH_FLAG = parseInt(process.versions.node, 10) < 24;
 // Guarda de fotos e XML enviados ao sistema (pedido do Augusto, 08/11/2026). Todo arquivo que é FOTO ou XML é lido num processo isolado (sandbox:
 // `node --permission`, sem ambiente, sem gravar, sem abrir processos — ver uploadguard-worker.js) e conferido por uploadguard-core.js. Se tiver
 // qualquer coisa além do esperado, o arquivo é DESCARTADO (nada é gravado) e a recusa fica registrada; se passar, o que se guarda é a versão
@@ -34,7 +36,7 @@ function init({ db = null, UPLOADS = '', filecrypt = { readFile: p => fs.readFil
       try {
         child = fork(WORKER, [], {
           execArgv: ['--permission', `--allow-fs-read=${WORKER}`, `--allow-fs-read=${path.join(__dirname, 'uploadguard-core.js')}`, `--allow-fs-read=${path.join(__dirname, 'uploadguard-docs.js')}`, `--allow-fs-read=${path.join(__dirname, 'uploadguard-util.js')}`, `--allow-fs-read=${path.join(__dirname, 'uploadguard-nfe-tags.js')}`,
-            '--max-old-space-size=512', '--no-experimental-fetch', '--no-experimental-websocket', '--disallow-code-generation-from-strings', '--disable-proto=delete'],
+            '--max-old-space-size=512', ...(NO_FETCH_FLAG ? ['--no-experimental-fetch'] : []), '--no-experimental-websocket', '--disallow-code-generation-from-strings', '--disable-proto=delete'],
           env: {}, cwd: __dirname, serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true,
         });
       } catch (e) { return fin({ ok: false, reason: 'verificador de segurança indisponível' }); }
@@ -65,11 +67,15 @@ function init({ db = null, UPLOADS = '', filecrypt = { readFile: p => fs.readFil
   async function selftest() {
     const r = await runWorker({ op: 'selftest' });
     stats.selftest = r; stats.sandbox = r && r.ok ? 'ok' : 'FALHOU';
-    if (!(r && r.ok)) log('uploadguard: o isolamento (sandbox) NÃO está valendo:', JSON.stringify(r));
     return r;
   }
   // na partida o servidor está ocupado (migrações, criptografia de arquivos) e pode demorar a ouvir o verificador: tenta de novo em 30 s, 60 s e 90 s antes de acusar problema
-  const boot = n => selftest().then(r => { if (!(r && r.ok) && n < 3) setTimeout(() => boot(n + 1), 30000 * (n + 1)).unref(); }).catch(() => {});
+  // só acusa problema se TODAS as tentativas falharem; se a partida atrasou e uma tentativa seguinte passou, registra uma linha tranquila
+  const boot = n => selftest().then(r => {
+    if (r && r.ok) { if (n > 0) log(`uploadguard: isolamento (sandbox) conferido e em ordem (a partida do servidor estava ocupada; passou na tentativa ${n + 1}).`); return; }
+    if (n < 3) setTimeout(() => boot(n + 1), 30000 * (n + 1)).unref();
+    else log('uploadguard: o isolamento (sandbox) NÃO está valendo:', JSON.stringify(r));
+  }).catch(() => {});
   setTimeout(() => boot(0), 4000).unref();
 
   function logReject(req, f, kind, reason, buf) {
