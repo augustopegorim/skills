@@ -357,13 +357,22 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **B4** Teste de restauração automático e periódico, com resultado avisado.
 - [ ] **B5** Retenção definida (diários/semanais/mensais) e compatível com a LGPD.
 - [ ] **B6** Falha de backup gera alerta (não depende de alguém olhar).
+- [ ] **B7** **Credencial do backup separada da do servidor**: quem invade o servidor não consegue **apagar** nem **ler** a cópia de
+  fora do local. Na prática: (a) a cópia de fora é **puxada** por outra máquina (o servidor só tem leitura dela, ou nem a enxerga)
+  ou vai para destino com chave **só de escrita/append** (ex.: restic/rclone com chave que não apaga; bucket com Object Lock);
+  (b) pelo menos uma cópia **imutável ou com versões** que o servidor não consegue desligar (retenção travada, lixeira/versões do
+  OneDrive fora do alcance do servidor, snapshot no destino); (c) a senha que **abre** o backup não fica só no servidor (se ela é
+  derivada de uma chave que o servidor guarda, o invasor do servidor lê o backup: ter cópia da chave no gerenciador de senhas e,
+  para a cópia de fora, preferir criptografia com chave pública cuja privada **não** está no servidor). Conferir: logado como o
+  servidor, tentar apagar/alterar a cópia de fora tem que **falhar**.
 
 ## 21. Monitoramento e alerta
 - [ ] **M1** Monitor de disponibilidade externo (o site caiu → aviso no celular).
 - [ ] **M2** Alerta de erros 5xx em excesso, disco cheio, memória, certificado vencendo, backup falho.
 - [ ] **M3** Alerta de segurança: muitas falhas de login, login de país/IP novo de admin, 2FA desligado, permissão de admin concedida.
 - [ ] **M4** Healthcheck no container (`HEALTHCHECK`/restart automático).
-- [ ] **M5** Alguém recebe os alertas e sabe o que fazer (passo a passo curto de resposta a incidente).
+- [ ] **M5** Alguém recebe os alertas e sabe o que fazer (passo a passo curto de resposta a incidente): roteiro pronto na skill
+  `/resposta-a-incidente` (SEV1–SEV4, o que desligar primeiro, guardar evidência antes de mexer, ordem de troca das credenciais, LGPD/ANPD).
 - [ ] **M6** **Iscas (honeytokens)**: credencial falsa no `.env.example`/compose de modelo, usuário isca no banco, chave de API/MCP isca e URL isca
   (ex.: `/api/admin/backup-antigo`) que ninguém legítimo usa. **Qualquer uso = alerta imediato** no celular (evento `malicious_honeytoken_used`, E4).
   Nos clientes monitorados, um arquivo isca na máquina. A isca nunca dá acesso a nada real.
@@ -525,5 +534,7 @@ anchore/syft e anchore/grype; google/osv-scanner; gitleaks/gitleaks; golang/vuln
 eslint-community/eslint-plugin-security; lirantal/awesome-nodejs-security e lockfile-lint; helmetjs/helmet; ossf/scorecard; zizmorcore/zizmor;
 step-security/harden-runner; MobSF/mobsfscan; future-architect/vuls (só a ideia, GPL); perplexityai/bumblebee; microsoft/agent-governance-toolkit;
 CISA KEV; Trojan Source (Boucher e Anderson, CVE-2021-42574). Nenhum código copiado; só práticas, reescritas aqui.
+Item B7 e a ligação do M5 com `/resposta-a-incidente` vieram da análise de 50 skills (11/12/2026; ideias de mukul975/Anthropic-Cybersecurity-Skills
+(backup contra ransomware, restic imutável), alirezarezvani/claude-skills e wshobson/agents; nada copiado).
 
 > Modelos prontos (cópia do Patrimônio): `extras-zima/varredura-imagem.sh` (D15: Trivy + SBOM) e `extras-zima/nuclei/` (regressão por fora). Ver `extras-zima/LEIA-ME.md`.

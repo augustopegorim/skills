@@ -112,6 +112,11 @@ Depois, curto:
 
 Pontos fortes: no máximo uma linha. O dono quer saber o que falta.
 
+Feche com o **recibo de volta atrás** (3 linhas; no Patrimônio, o `/publicar` repete no fim do deploy):
+- **Voltar o código:** o commit que está no ar hoje e o comando (`git revert <hash>` + o deploy do projeto).
+- **Voltar os dados:** qual backup (data/hora) e se ele foi feito antes desta publicação; se não houver, é bloqueio em mudança de banco.
+- **Não conferi:** o que ficou de fora desta auditoria e o risco disso.
+
 ## Erros a evitar
 - Nota sem evidência; dar "pronto" só porque o CI está verde; aceitar "deu 200"/"foi enviado" como prova.
 - Repetir a mesma verificação que já falhou duas vezes em vez de mudar o jeito de olhar.

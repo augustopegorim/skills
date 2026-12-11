@@ -33,3 +33,11 @@ nada copiado): passo 9 "Segurança do repositório desde o dia 1" e os modelos `
 `.gitleaks.toml`), mais o passo "proteger a branch main no GitHub" (ruleset: sem apagar, sem push forçado) e a conferência
 com o OpenSSF Scorecard v5.7.0. `gitleaks.toml` testado com o gitleaks v8.30.1 (acha as regras da casa, ignora exemplo/fixture);
 `dependabot.yml` conferido como YAML válido e contra a documentação do `cooldown`.
+
+## 4. Conferência do mapa e texto ao cliente (11/12/2026)
+
+Da análise de 50 skills (`docs/ANALISE-50-SKILLS.md` do Patrimônio), só ideias, nada copiado:
+- `conferir-mapa.js`: ideia do "drift report" do `google/elephant-goldfish-model` (comparar a documentação com o código e listar o
+  que ficou desatualizado), escrita do zero em Node; é cópia do `zima/conferir-mapa.js` do Patrimônio.
+- Lista de vícios de texto de IA (passo 7b e linha do `modelos/AGENTS.md`): ideia do `blader/humanizer` (MIT), reescrita em
+  português e reduzida ao que aparece em mensagem a cliente.

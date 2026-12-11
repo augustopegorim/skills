@@ -24,12 +24,14 @@ Fonte da verdade: repositório GitHub `<DONO>/<REPOSITÓRIO>`, branch `main`.
 - <REGRA DO NEGÓCIO, ex.: custo e lucro nunca aparecem em documento do cliente>.
 - <REGRA DE ISOLAMENTO, ex.: uma empresa nunca vê dados de outra>.
 - Nada de `git push --force`, rebase de `main` ou binários no Git.
+- Texto que o cliente lê (mensagem, e-mail, proposta, documento): frase direta com o dado; sem "não é só X, é Y", frase de
+  efeito no fim, rodeio ("vale destacar"), três adjetivos seguidos, travessão em toda frase ou emoji em texto formal.
 
 ## Fluxo de trabalho
 
 1. `git pull --ff-only` e ler o topo do diário.
 2. Fazer a mudança. Módulo novo → linha no mapa do código; decisão difícil → ADR novo.
-3. Conferir: sintaxe (`<COMANDO DE SINTAXE>`), teste do assunto, `node <CAMINHO>/conferir-links.js --raiz=.`.
+3. Conferir: sintaxe (`<COMANDO DE SINTAXE>`), teste do assunto, `node <CAMINHO>/conferir-links.js --raiz=.` e `node <CAMINHO>/conferir-mapa.js --raiz=.`.
 4. Commit em português dizendo o efeito para o usuário; `git push`.
 5. Publicar só com o OK do Augusto: `<COMANDO DE PUBLICAR>`; depois conferir que o sistema respondeu.
 6. Escrever a seção do dia no diário (pedido, feito, testes, pendências) e commit + push.

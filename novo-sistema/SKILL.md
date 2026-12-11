@@ -80,8 +80,19 @@ Ligue num gancho de pré-commit (`.git/hooks/pre-commit` instalado por um script
 4. **Links da documentação**: `node ~/.claude/skills/novo-sistema/conferir-links.js --raiz=.` (copie para `ferramentas/`
    ou `zima/` do sistema). Acusa link e caminho entre crases que não existem. Achado que é de propósito (histórico
    no diário, arquivo gerado só no servidor) vai para `.conferir-links-ignorar`.
+5. **Mapa do código desatualizado**: `node ~/.claude/skills/novo-sistema/conferir-mapa.js --raiz=.` (copie para `ferramentas/`
+   ou `zima/`; é o mesmo `zima/conferir-mapa.js` do Patrimônio, Node sem dependências). Compara `docs/MAPA-DO-CODIGO.md` com o
+   código: módulo da raiz sem linha no mapa, arquivo/pasta/teste citado que sumiu, `arquivo.js:123` além do fim do arquivo e rota
+   citada que não aparece mais no código. Saída `OK` ou `AVISO` (código 1). Ligue como **aviso** (não bloqueia) no pré-revisão e
+   numa conferência semanal. Achado de propósito vai para `.conferir-mapa-ignorar`. Opções: `--mapa=`, `--testes=`, `--todos`.
 Depois, quando o sistema crescer: um **pré-revisão** (como `zima/pre-revisao.js`) que lembra os esquecimentos que já
 custaram tempo naquele sistema (módulo fora do Dockerfile, rota sem permissão, diário/mapa/teste esquecidos).
+
+### 7b. Texto que o cliente lê (mensagem, e-mail, proposta, documento)
+No contrato da pasta das telas (no Patrimônio: `public/CLAUDE.md`, seção "Texto que o cliente lê") ponha a lista curta dos vícios
+de texto de IA a evitar: "não é só X, é Y"; frase de efeito no fim; rodeio antes do assunto ("vale destacar", "gostaríamos de
+informar"); três adjetivos seguidos; travessão em toda frase; emoji em texto formal. Regra: frase direta com o dado (o quê, quanto,
+quando). O modelo `modelos/AGENTS.md` já traz a linha. (Ideia do blader/humanizer, MIT, reescrita em português.)
 
 ### 8. Criptografia pós-quântica desde o dia 1 (obrigatório)
 
@@ -117,6 +128,7 @@ Faça como uma IA sem memória:
 - Algum fato está em dois lugares? Deixe um, ponha link no outro.
 - `AGENTS.md` está guardando conteúdo? Mude para `docs/` e deixe a linha de rota.
 - `node conferir-links.js --raiz=.` sai sem achados (ou só com os ignorados de propósito)?
+- `node conferir-mapa.js --raiz=.` dá `OK` (todo módulo tem linha no mapa, nada citado que sumiu)?
 - O teste modelo roda e passa?
 - `SECURITY.md`, `.github/dependabot.yml` e `.gitleaks.toml` estão lá, e a `main` está protegida no GitHub (sem push forçado, sem apagar)?
 Depois: diário do dia escrito, commit (só se o Augusto pediu) e uma frase para ele sobre o que ficou pronto.
