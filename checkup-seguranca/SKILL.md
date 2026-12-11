@@ -14,7 +14,11 @@ Foi escrita para o Claude seguir sozinho, gastando poucos tokens. Serve para qua
 
 1. **Escopo**: defina a pasta do app e a URL pública (se houver). Se for só uma mudança, cheque apenas as
    seções que a mudança toca; app novo ou mudança grande → checkup completo.
-2. **Primeiro a varredura automática (seção 1)** — se `gitleaks`/`govulncheck` não estiverem instalados, o resultado diz isso: instale (`go install github.com/zricethezav/gitleaks/v8@latest`, `go install golang.org/x/vuln/cmd/govulncheck@latest`) em vez de pular. Agentes Go de Windows: `GOOS=windows govulncheck ./...`, num único comando. Ela aponta os arquivos suspeitos;
+2. **Primeiro a varredura automática (seção 1)** — se `gitleaks`/`govulncheck`/`gosec`/`osv-scanner` não estiverem instalados, o resultado diz isso: instale com
+   `bash <pasta-desta-skill>/instalar-ferramentas.sh` em vez de pular. Ele usa **versão fixa e conferida** (gitleaks v8.30.1 e osv-scanner v2.7.1 pelo
+   binário oficial com sha256 fixado no script + arquivo de checksums do release; govulncheck v1.10.0 e gosec v2.30.0 por `go install @versão`, que o Go
+   confere no sum.golang.org). **Nunca `@latest`, nunca `curl | sh`** (a Trivy v0.69.4 saiu maliciosa). `bash instalar-ferramentas.sh --conferir` mostra
+   versão e hash do que está em `bin/`. Subir versão = trocar número + sha256 no script, respeitando a quarentena (D17). Ela aponta os arquivos suspeitos;
    leia **só** as linhas apontadas (com offset/limit), nunca o projeto inteiro.
 3. **Depois os testes externos (seção 2)**, se o app estiver no ar, **e o passeio por todas as rotas e telas (2b e 2c)**.
 4. Percorra as seções 3 a 24 (incluindo 23b e 24b). Para cada item marque: **OK** / **FALHA** / **N/A** (não se aplica a este app),
@@ -47,6 +51,30 @@ bash <pasta-desta-skill>/varredura.sh <raiz-do-app>
 `<pasta-desta-skill>` é `.claude/skills/checkup-seguranca` no projeto ou `~/.claude/skills/checkup-seguranca`.
 Cada bloco impresso é **suspeita**, não falha: abra só a linha apontada e decida.
 
+O que ela roda (tudo local, sem mandar código para fora):
+- **grep por padrão** (SQL montado, XSS, eval, comando, segredo, TLS desligado, CORS, cookies, redirect, SSRF…), Dockerfile/compose e manifest do Android;
+- **Trojan Source**: caracteres invisíveis/de inversão (U+202A–202E, U+2066–2069, U+200B–200F, U+E0000–E007F) em `.js/.go/.ts/.py`. Código não precisa
+  deles; achou = abrir a linha. Falso positivo comum: regex que remove esses caracteres escrita com o caractere literal (troque por `\u202E`);
+- **gitleaks git** (histórico inteiro, abre base64 e `.zip`, `--redact` esconde o valor no relatório; usa `.gitleaks.toml`, `.gitleaksignore` e
+  `.gitleaks-baseline.json` do projeto — com baseline, só aparece o que é novo). O antigo `gitleaks detect` está obsoleto;
+- **govulncheck** (`GOOS=linux` e `windows`; pasta que só compila no outro sistema fica de fora daquela rodada) e **gosec** quando houver `go.mod`
+  (`-nosec-require-rules -nosec-require-justification`: `#nosec` só com o número da regra e o motivo; G115 fica fora por padrão, `GOSEC_EXCLUDE=` mostra).
+  As regras que mais importam num agente instalado no cliente: G204/G702 (comando), G304/G703 (caminho de fora), G305 (zip slip na atualização),
+  G110 (bomba de descompressão), G402 (TLS), G404 (math/rand); no servidor: G112/G114 (http.Server sem `ReadHeaderTimeout` e demais tempos), G120
+  (multipart sem limite), G108 (pprof exposto);
+- **npm audit** e **osv-scanner** (segunda opinião + licenças fora da lista, ver D18; manda só nome+versão dos pacotes ao osv.dev).
+
+`EXTRAS=1 bash varredura.sh <app>` liga também o que usa Docker/rede (sempre com versão e digest fixos):
+- **Semgrep CE** (`semgrep/semgrep:<versão>@sha256:…`, `--metrics=off`) com `p/nodejs`, `p/expressjs`, `p/golang` e as **regras da casa** em `.semgrep/`
+  do projeto (o pacote modelo fica no repositório `augustopegorim/skills`, testado com `semgrep --test`): rota `app.(get|post|put|delete)` sem o
+  middleware de permissão; `multer(` sem `UG.wrapMulter`; `custo|lucro|margem` dentro de geração de PDF/comprovante/link público; `db.prepare(` com
+  `${}`; `nosemgrep` sem o id da regra é recusado. No próprio repositório, para ver só o que é novo: `--baseline-commit origin/main`;
+- **Trivy config** (Dockerfile/compose: USER ausente, FROM sem digest, ADD de URL), **lockfile-lint** (D16) e **govulncheck -mode=binary** nos
+  binários mais novos de `dist/` (D1; `BIN_MAX=n` muda quantos).
+- **eslint-plugin-security** pontual (eslint 10.16.0 + plugin 4.2.1 numa pasta temporária, sem scripts de instalação; não adota ESLint no
+  projeto): regex com retrocesso catastrófico (ReDoS), regex/caminho/comando montado com variável, comparação de segredo sem tempo constante.
+  `detect-object-injection` fica desligada (só ruído).
+
 ---
 
 ## 2. Testes externos (app no ar; troque `URL`)
@@ -77,6 +105,13 @@ node <pasta-desta-skill>/rotas.js http://localhost:PORTA <raiz-do-app> --publica
 - **404 sem login não prova proteção** (o id inventado pode só não existir): repita com um id que existe. O `rotas.js` avisa nas rotas com `:id`.
 - P3 (A pede o id de B) só vale como OK/FALHA **comparando o corpo**: FALHA só se a resposta trouxer dado de B. Tenha sempre um controle negativo (o mesmo pedido como B dá 2xx com o dado).
 - **Guardar e comparar**: `--salvar=rotas-AAAA-MM-DD.json` grava rota → status (sem login / baixo / logado); no checkup seguinte, `--comparar=<arquivo-anterior>` mostra só o que mudou (rota nova, rota que passou de 401/403 para 2xx sem login, status diferente com o usuário baixo). Guarde o JSON fora do Git (tem nomes de rotas, não segredos).
+- **Matriz papel × rota × empresa** (desde 10/12/2026; P3/P11–P14 automáticos):
+  - `--papel="tecnico:sid=..."` (repetível; cada papel vira coluna) + `--matriz` (tabela rota × papel → status) ou `--matriz-csv=arq.csv`.
+  - `--gravar-esperada=matriz.json` grava a matriz de hoje (revisar e guardar no Git); `--esperada=matriz.json` dá FALHA quando uma célula proibida (401/403/404/405) passa a 2xx e lista rotas novas fora do arquivo.
+  - `--campos-proibidos` procura senha/hash/token/secret/totp/custo/lucro/margem (snake, kebab e camelCase) nas respostas de quem não tem privilégio; `--campos=` acrescenta, `--campos-ok=` aceita exceção.
+  - `--outra-empresa="sid=..." --ids=1,2` testa toda rota com `:id` (id e vizinhos) como a empresa B; FALHA só se vier dado da A (controle: A lê o próprio registro; `--marcas=` ajuda a reconhecer o dado). `--so-leitura` pula pedidos que alteram.
+  - `--id=N` usa um id que existe no passeio normal (404 com id inventado não prova proteção).
+  - No Patrimônio, o teste `zima/testes/212-matriz-autorizacao.js` faz a matriz das rotas principais a cada bateria; modelo para outros sistemas em `novo-teste/modelo-matriz.js`.
 - Se o projeto tiver teste próprio de rotas/telas (no Patrimônio: `zima/teste-completo.sh 999`), use-o e confira também que ele está atualizado.
 
 ## 2c. Passeio por TODAS as telas (navegador de teste, tamanho de celular)
@@ -102,6 +137,10 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **H6** Sem `X-Powered-By` / versão do servidor (`app.disable('x-powered-by')`).
 - [ ] **H7** Respostas com dados de usuário logado: `Cache-Control: no-store`.
 - [ ] **H8** `Cross-Origin-Opener-Policy: same-origin` e `Cross-Origin-Resource-Policy: same-origin` quando não quebrar nada.
+- [ ] **H9** Cabeçalhos do padrão Helmet que costumam faltar: `Origin-Agent-Cluster: ?1`, `X-Permitted-Cross-Domain-Policies: none`, `X-DNS-Prefetch-Control: off`.
+- [ ] **H10** CSP mais rígida: `script-src-attr 'none'` (nenhum `onclick=` no HTML), `upgrade-insecure-requests` e, quando o front aguentar, Trusted Types
+  (`require-trusted-types-for 'script'`: `innerHTML` sem sanitizador passa a falhar no navegador). Toda mudança de CSP vai primeiro como
+  `Content-Security-Policy-Report-Only` e só depois vira bloqueio.
 
 ## 5. CORS
 - [ ] **C1** Se o front e a API são o mesmo domínio: **CORS desligado** (não precisa).
@@ -189,13 +228,19 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **I6b** SSRF conferido no **IP já resolvido** e a conexão vai a esse mesmo IP (DNS que muda entre a checagem e o acesso = rebinding).
 - [ ] **I6c** Monitor/teste de URL/porta **não vira scanner**: alvos só dos cadastrados, portas de lista fixa, limite por minuto.
 - [ ] **I7** Sem `eval`/`new Function`/template de servidor com texto do usuário; `yaml.load` seguro.
-- [ ] **I8** Prototype pollution: não fazer merge profundo de `req.body` em objetos; bloquear `__proto__`, `constructor`.
+- [ ] **I8** Prototype pollution: não fazer merge profundo de `req.body` em objetos; bloquear `__proto__`, `constructor`. Endurecimento do processo:
+  avaliar `node --disable-proto=delete` no `CMD` do Dockerfile (corta a classe inteira; testar antes, alguma biblioteca pode usar `__proto__`) e
+  `secure-json-parse` para JSON de fora que vira objeto mesclado. ReDoS e afins: sondagem pontual com `eslint-plugin-security` (`EXTRAS=1` na seção 1).
 - [ ] **I8b** Chave vinda do usuário usada em objeto comum (`obj[nome]`): `constructor`/`__proto__` viram armadilha. Usar `Map` ou `Object.hasOwn`.
 - [ ] **I9** Regex com dado do usuário escapada; regex próprias sem retrocesso catastrófico (ReDoS).
 - [ ] **I10** Cabeçalhos/e-mail: sem quebra de linha (`\r\n`) vinda do usuário em headers, assunto, destinatário.
 - [ ] **I11** Open redirect: redirecionar só para caminhos internos (`/...`) ou lista fixa.
 - [ ] **I12** Geração de PDF/HTML no servidor (Chromium): conteúdo do usuário escapado, sem acesso a `file://` nem à rede interna.
 - [ ] **I13** CSV/planilha exportada: campos que começam com `= + - @` prefixados com `'` (injeção de fórmula).
+- [ ] **I14** **Resposta de serviço de terceiro é entrada não confiável** (SEFAZ, prefeitura/NFS-e, API de nota, RustDesk, RDAP, provedor de IA,
+  banco/PIX): validar formato e tamanho máximo, tempo limite em toda chamada, não seguir redirecionamento para `http:` nem para outro host, XML/arquivo
+  passa pela guarda de arquivos (seção 15) e texto que vai para a tela é escapado como qualquer outro. O I6 trata da URL do usuário; este, da resposta
+  de uma integração fixa (um fornecedor invadido ou um intermediário não pode virar XSS/injeção aqui).
 
 ## 13. XSS e injeção de CSS (front-end)
 - [ ] **X1** Texto do usuário vai para a tela com `textContent` ou função de escape; `innerHTML` só com conteúdo fixo ou escapado. Confira cada ocorrência da varredura.
@@ -233,6 +278,10 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **E2** Handler global de erro no Express; `unhandledRejection`/`uncaughtException` registrados — o processo não cai por um erro de requisição.
 - [ ] **E3** Logs **sem** senhas, tokens, cookies, códigos 2FA, documentos completos ou dados de cartão.
 - [ ] **E4** Eventos de segurança registrados: login ok/falho, bloqueio, troca de senha/2FA, mudança de permissão, exportação, acesso remoto.
+  **Nomes padronizados** (vocabulário do OWASP Logging Vocabulary), para o M3 alertar por contagem e para dar para buscar no log:
+  `authn_login_success`, `authn_login_fail`, `authn_login_lock`, `authn_password_change`, `authn_mfa_disabled`, `authz_fail`,
+  `privilege_permissions_changed`, `session_token_reuse`, `input_validation_fail`, `upload_rejected`, `data_export`, `sys_admin_activity`,
+  `malicious_honeytoken_used` (M6). Formato: `evento:detalhe` (ex.: `authn_login_fail:usuario_x`), com horário, usuário e IP (E5).
 - [ ] **E5** Logs com horário (Brasília), usuário e IP; rotação/retenção definida; protegidos contra edição pelo app.
 - [ ] **E6** Respostas de erro com o mesmo formato e tempo para "não existe" e "sem permissão" quando isso revelaria dados.
 - [ ] **E7** Dado pessoal e segredo não vazam por canto esquecido: mensagem de erro, `console.log`/log do servidor, **URL** (parâmetros de busca ficam no histórico, no log do proxy e no cabeçalho `Referer`), `localStorage`/`sessionStorage`, nome de arquivo baixado, e-mail/WhatsApp de aviso, relatório de erro enviado a terceiros. Teste: provocar erro com dado real de teste (CPF, telefone) e procurar o dado em tudo isso.
@@ -250,7 +299,10 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **K-8** **Pós-quântica (regra da casa, 06/12/2026):** toda assinatura que comanda programa instalado (atualização, agente, app, token entre sistemas) é **híbrida Ed25519 + ML-DSA-65** e o programa confere as duas; TLS com troca de chaves híbrida (X25519MLKEM768); dados em AES-256-GCM; Node ≥ 24.7 / Go ≥ 1.27. RSA/ECDSA só onde a lei obriga (NF-e, ICP-Brasil), anotado como exceção. Como fazer: skill `/criptografia-pos-quantica`.
 
 ## 18. Dependências e cadeia de fornecimento
-- [ ] **D1** `npm audit --omit=dev` sem High/Critical (ou justificativa escrita); Go: `govulncheck` limpo.
+- [ ] **D1** `npm audit --omit=dev` sem High/Critical (ou justificativa escrita); Go: `govulncheck` limpo. **Binários já publicados** (agentes
+  instalados nos clientes): `govulncheck -mode=binary <dist/cada-binário>` — pega falha nova da biblioteca padrão do Go com que o binário foi
+  compilado (o código-fonte pode estar limpo e o binário no cliente, não). Falha em `crypto/tls`, `net/http` ou `encoding/*` = recompilar com o Go
+  corrigido e republicar. Rodar toda semana (ex.: no teste semanal); guardar o resultado com `-format openvex` ou `-format sarif`.
 - [ ] **D2** Lockfile (`package-lock.json`, `go.sum`) versionado; build com `npm ci`.
 - [ ] **D3** Pacote novo: conferir nome (typosquatting), downloads, manutenção recente; evitar pacote para coisa trivial.
 - [ ] **D4** Imagem Docker base com versão fixa e atualizada (`node:22-slim`, não `latest`); reconstruir periodicamente.
@@ -264,6 +316,29 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **D12** `postMessage`: quem recebe confere `event.origin` **exato**; quem envia nunca usa `'*'` com dado.
 - [ ] **D13** Node sem `--insecure-http-parser` (nem em `NODE_OPTIONS`).
 - [ ] **D14** (Ideia) Nomes de clientes guardados como **hash** numa lista do `varredura-segredos.sh`: se aparecerem em repositório público, falha.
+- [ ] **D15** **Imagem Docker pronta varrida** (o `npm audit`/`govulncheck` não olham os pacotes do sistema da imagem, Chromium etc.). Trivy com
+  versão e **digest** fixos (`aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36`; nunca `latest` nem
+  `install.sh`: a v0.69.4 saiu maliciosa), depois do build e **antes** de trocar o container:
+  `image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 <imagem>` (barra a publicação), `config Dockerfile docker-compose.yml`
+  (USER, digest do FROM, ADD de URL) e `image --scanners secret <imagem>` (segredo copiado por `COPY`; o D10 é a conferência manual). Exceção em
+  `.trivyignore` com **motivo e data**. **SBOM** de cada versão publicada: Syft (`anchore/syft:v1.57.2@sha256:e97e20b6…`)
+  `<imagem> -o cyclonedx-json=sbom/<versão>.json`, comparado com o da versão anterior (pacote que entrou sem ser pedido é revisado) e reavaliado toda
+  semana com Grype (`anchore/grype:v0.122.1@sha256:66158370…` `sbom:<arquivo> --only-fixed`) ou `trivy sbom`, para saber se o que **já está no ar**
+  passou a ter falha. Prioridade: falha que está no catálogo **KEV da CISA** (explorada de verdade) corrige no mesmo dia.
+- [ ] **D16** **Lockfile conferido**: `npx --yes lockfile-lint@5.1.1 --path package-lock.json --type npm --allowed-hosts npm --validate-https
+  --validate-integrity` — recusa lockfile apontando para servidor estranho, `http:` ou pacote sem `integrity`. Rodar quando o `package-lock.json` mudar.
+- [ ] **D17** **Quarentena de versão nova (7 dias; regra única da casa)**: pacote, imagem ou ferramenta publicada há menos de 7 dias não entra (a maioria dos pacotes
+  envenenados é retirada em horas). Dependabot com `cooldown: { default-days: 7 }`; ao adicionar pacote à mão, `npm install --before=<data de 7 dias
+  atrás>` ou conferir a data em `npm view <pacote> time`. Vale para as ferramentas desta skill. Pacote **sugerido pela IA** é conferido no registro
+  (existe? quem mantém? quantos downloads?) antes de instalar: a IA inventa nomes e alguém registra o nome inventado (slopsquatting).
+- [ ] **D18** **Segunda opinião e licenças**: `osv-scanner scan source -r --licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC .` (v2.7.1; modo
+  sem rede: `--offline --download-offline-databases`) — falhas conhecidas de npm e Go num comando só e **barra GPL/AGPL entrando escondida** por
+  dependência. Exceções em `osv-scanner.toml` com `ignoreUntil` (a exceção vence sozinha) e `reason`. Alternativa fina ao `--ignore-scripts` do D11:
+  `@lavamoat/allow-scripts` (lista de quais pacotes podem rodar script de instalação).
+- [ ] **D19** **Repositório no GitHub protegido**: branch `main` com proteção (sem push forçado, sem apagar; o gancho local não vale no GitHub);
+  Dependabot ligado com `cooldown` (D17); `SECURITY.md` dizendo como avisar uma falha; `security.txt` publicado no site. Conferir de vez em quando com o
+  **OpenSSF Scorecard** (`gcr.io/openssf/scorecard:v5.7.0 --repo=github.com/<dono>/<repo> --show-details`, token **só de leitura**) em cada
+  repositório (sistema e skills). Se houver GitHub Actions: `persist-credentials: false`, `zizmor --offline` (D7).
 
 ## 19. DDoS, abuso e limites
 - [ ] **L1** Proxy na frente (Cloudflare) com proteção DDoS e WAF; **IP de origem não exposto** (túnel, sem porta aberta no roteador, DNS sem IP real em registros antigos).
@@ -289,14 +364,24 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **M3** Alerta de segurança: muitas falhas de login, login de país/IP novo de admin, 2FA desligado, permissão de admin concedida.
 - [ ] **M4** Healthcheck no container (`HEALTHCHECK`/restart automático).
 - [ ] **M5** Alguém recebe os alertas e sabe o que fazer (passo a passo curto de resposta a incidente).
+- [ ] **M6** **Iscas (honeytokens)**: credencial falsa no `.env.example`/compose de modelo, usuário isca no banco, chave de API/MCP isca e URL isca
+  (ex.: `/api/admin/backup-antigo`) que ninguém legítimo usa. **Qualquer uso = alerta imediato** no celular (evento `malicious_honeytoken_used`, E4).
+  Nos clientes monitorados, um arquivo isca na máquina. A isca nunca dá acesso a nada real.
 
 ## 22. Servidor, container e rede
 - [ ] **N1** Container roda como usuário não-root; sistema de arquivos só-leitura onde der; `no-new-privileges`.
 - [ ] **N2** Só a porta do app publicada; banco, Redis, painéis internos sem porta exposta.
 - [ ] **N3** Socket do Docker não montado em container exposto à internet.
 - [ ] **N4** Painéis administrativos (ZimaOS, Portainer, roteador) só pela VPN/rede local.
-- [ ] **N5** SO e firmware atualizados; SSH só por chave, sem root, de preferência só pela VPN.
+- [ ] **N5** SO e firmware atualizados; SSH só por chave, sem root, de preferência só pela VPN. **Falhas conhecidas nos pacotes do host**
+  (Zima, Raspberry, firewall): `trivy rootfs /` (mesma imagem fixada do D15) ou vuls local, priorizando o catálogo **KEV**; **reinício pendente**
+  (kernel/biblioteca nova instalada mas o sistema ainda rodando a antiga: `needs-restarting -r`, `/var/run/reboot-required`) também é falha.
 - [ ] **N6** Ambiente de teste separado da produção, sem dados reais de clientes.
+- [ ] **N7** **Ambiente do agente de IA** (Claude Code/Grok no servidor): saída de rede por **lista permitida** (github.com, registry.npmjs.org,
+  proxy.golang.org, api.anthropic.com…; o resto bloqueado); token do GitHub e chaves **fora do ambiente do agente** (injetados por proxy só na
+  ferramenta autorizada, nunca em variável que qualquer comando lê); **inventário** periódico, só lendo metadados, de `.mcp.json`, `~/.claude.json`,
+  skills, extensões e lockfiles (bumblebee v0.2.0 (a v0.2.1, de 09/12/2026, só depois de 16/12), sem copiar o bloco `env`), para responder "qual máquina tem o pacote comprometido?" quando sair um
+  aviso; hash da lista de ferramentas de cada MCP de terceiros guardado (descrição mudou depois de aprovada = revisar de novo).
 - [ ] **T6b** Quem está na lista de **proxies confiáveis** (`trust proxy`): uma faixa larga (ex.: `172.16.0.0/12`) deixa qualquer contêiner vizinho forjar `X-Forwarded-For`/`CF-Connecting-IP`. Só o IP do túnel/proxy.
 
 ## 23. Privacidade (LGPD)
@@ -320,13 +405,20 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 **Links públicos / webhooks / integrações**
 - [ ] **W1** Link público (assinatura, compartilhamento) com token aleatório ≥ 128 bits, expiração, uso limitado e revogável; mostra só o mínimo.
 - [ ] **W1b** Links enviados a clientes (WhatsApp, e-mail) montados **só a partir de `PUBLIC_URL`**, nunca do `Host` do pedido (Host forjado = link apontando para o atacante).
-- [ ] **W2** Webhooks recebidos validam assinatura HMAC + horário (anti-replay); enviados assinam o corpo.
+- [ ] **W2** Webhooks recebidos validam assinatura HMAC + horário (anti-replay); enviados assinam o corpo. Detalhes que costumam falhar: HMAC
+  calculado sobre o **corpo cru** (`express.raw` nessa rota, antes do `express.json`; o JSON reserializado não bate byte a byte); **janela de 5 min**
+  no horário; **ID do evento guardado com `UNIQUE`** (repetição recusada mesmo dentro da janela); comparação com `crypto.timingSafeEqual`,
+  **conferindo antes o tamanho** (tamanhos diferentes fazem o `timingSafeEqual` lançar erro — e erro aqui tem que recusar, E9).
 - [ ] **W3** Lógica de negócio: valores e status calculados no servidor; operações financeiras idempotentes e sem corrida (transação); etapas de aprovação não podem ser puladas chamando a rota direto.
 - [ ] **W3a** Documento **fechado** (RAT assinada, venda faturada, nota emitida, conta paga) não muda por rota direta (PUT/DELETE no item, anexo, valor).
 - [ ] **W3b** Conversão (orçamento → venda, RAT → cobrança) confere **no servidor** validade e preço; não confia no que veio da tela.
 - [ ] **W3c** **Nenhum `await` entre conferir e gravar**: refazer a checagem dentro de `db.transaction` ou usar `UPDATE … WHERE status=?` e exigir `changes === 1`.
 - [ ] **W3d** `UNIQUE` no banco para pagamento, baixa e conversão; teste com 20–30 pedidos simultâneos → só 1 vale.
 - [ ] **W3e** Token/código **vazio nunca casa** (`''`, `null`, ausente): conferir antes de comparar.
+- [ ] **W3f** **Autorização de transação financeira**: troca de chave PIX ou conta bancária (de fornecedor, cliente ou da própria empresa), cadastro de
+  beneficiário novo, baixa/pagamento acima de um valor e emitir ou cancelar nota fiscal pedem **passkey ou 2FA ligados ao VALOR e ao DESTINO
+  mostrados** (o código confirma aquela operação, não só a sessão: mudou valor/destino, pede de novo), com validade curta e uso único. Aviso ao dono
+  e registro no log (`sys_admin_activity`/E4). Sessão roubada sozinha não troca o PIX. (A10 cobre conta/senha; este cobre dinheiro.)
 
 **App Android / WebView**
 - [ ] **W4** `debuggable=false`, `allowBackup=false` (ou regras de backup), `usesCleartextTraffic=false`/network security config só HTTPS.
@@ -334,6 +426,14 @@ Pelo menos 1 vez por checkup: repetir os testes da seção 2 **contra o site rea
 - [ ] **W6** Componentes `exported` revisados (Activities/Receivers/Providers); deep links validam parâmetros.
 - [ ] **W7** Credenciais no Keystore/EncryptedSharedPreferences; nada sensível em log (`Log.d`).
 - [ ] **W8** APK assinado com a chave oficial; atualização própria verifica assinatura/hash antes de instalar.
+- [ ] **W15** WebView e certificado: `onReceivedSslError` **nunca** chama `proceed()` (sempre `cancel()`); `network_security_config` sem
+  `<certificates src="user"/>` na versão de produção; fixação de certificado (pinning) decidida em ADR (sim ou não, com o motivo).
+- [ ] **W16** WebView endurecida: `shouldOverrideUrlLoading` recusa `intent:`, `file:`, `javascript:` e `content:` (e qualquer host que não seja o
+  próprio); `setAllowContentAccess(false)`, `setAllowFileAccessFromFileURLs(false)`, `setAllowUniversalAccessFromFileURLs(false)`; a ponte
+  `addJavascriptInterface` confere a **origem da página a cada chamada** (não só no carregamento: a página pode ter navegado).
+- [ ] **W17** Build do APK: assinatura em esquema v2/v3 com a chave de release (não a de debug); permissões do manifesto sem sobra; versão mínima do
+  Android definida e atualização forçada quando a instalada tiver falha; `mobsfscan --sarif -o mobsf.sarif app-android/` (versão fixa, via pip num
+  venv) e, antes de publicar, MobSF em Docker (versão fixa, só em `127.0.0.1`, senha padrão trocada) sobre o APK gerado, relatório guardado com a versão.
 
 **Agentes / binários instalados em clientes**
 - [ ] **W9** Atualizações e comandos remotos assinados; o agente recusa o que não for assinado pela chave oficial.
@@ -368,6 +468,12 @@ política de canal (responder só a quem deve, silêncio no desconhecido, nada i
 - [ ] **CH13** **Dado gravado é injeção adiada**: observação, nome de cliente ou anexo com "ignore as regras…" volta à IA dias depois. Testar plantando o texto e chamando o assistente numa **sessão limpa**.
 - [ ] **CH14** **Credencial por agente** (porta MCP, automação): chave própria, ferramentas mínimas, validade, guardada como hash; revogar **cancela o que está pendente** dela; uso novo avisa o dono.
 - [ ] **CH15** Provedor e modelo da IA em **lista fixa** (não texto livre). Anotar para onde vão os dados (LGPD, G6). Cuidado com roteador tipo OpenRouter: ele escolhe o fornecedor final; fixar o fornecedor ou não mandar dado pessoal.
+- [ ] **CH16** **Disjuntor por execução** que **PARA** (não só avisa): limite de passos, de chamadas de ferramenta, de tempo e de custo por execução e
+  por chave/dia. Estourou = a execução termina, o pendente é cancelado e o dono é avisado. Teste: uma conversa que pede a mesma ferramenta em laço.
+- [ ] **CH17** **Log de decisões encadeado por hash**: cada linha guarda o hash da anterior (`hash = sha256(hash_anterior + linha)`) e uma rotina
+  confere a cadeia (diária e no checkup). O E8 impede o app de editar; isto detecta edição feita **por fora** (no banco ou no arquivo).
+- [ ] **CH18** **Ferramenta desconhecida nasce negada**: a política de ferramentas é lista do que pode; ferramenta nova, renomeada ou de MCP novo
+  só passa depois de liberada pelo dono. Teste: registrar uma ferramenta nova e conferir que a IA não consegue chamá-la.
 
 ## 25. Formato do relatório (entregar no chat e resumir no diário do projeto)
 
@@ -377,8 +483,8 @@ Escopo: <completo | seções X,Y>   Varredura: <ok/erros>   Testes externos: <fe
 
 Rotas comparadas com: <arquivo anterior | primeira vez>   Mudanças: <n>
 
-FALHAS (corrigir):   gravidade | item | o que o atacante leva | onde | situação | teste que prende a correção
-- [Crítico] P3 | lê RATs de outro cliente | GET /api/x/:id routes.js:120 | corrigido em <commit> | zima/testes/NN-x.js
+FALHAS (corrigir):   gravidade | item | ASVS 5.0 / WSTG | o que o atacante leva | onde | situação | teste que prende a correção
+- [Crítico] P3 | V8 / WSTG-ATHZ-04 | lê RATs de outro cliente | GET /api/x/:id routes.js:120 | corrigido em <commit> | zima/testes/NN-x.js
 - [Alto] ...
 MÉDIO/BAIXO pendentes:
 - [Médio] H8 COOP ausente — vai para pendências
@@ -387,8 +493,37 @@ DESCARTADOS (suspeita que não se confirmou + a prova):
 N/A: R1, R2 (sem Postgres/Supabase), W4–W8 (sem app Android)
 Resto: OK (<n> itens)
 ```
+Coluna **ASVS 5.0 / WSTG**: o capítulo do OWASP ASVS 5.0 (e o número do requisito quando souber; confira no CSV oficial do ASVS 5.0.0) e o caso do
+OWASP WSTG que testa aquilo. Mira: **Nível 2** do ASVS nos sistemas com dinheiro e nota fiscal; item do ASVS sem par aqui vira lacuna anotada.
+Mapa rápido (capítulo ASVS 5.0 · família WSTG):
+
+| Seção do checkup | ASVS 5.0 | WSTG |
+|---|---|---|
+| 3 HTTPS, T* | V12 Secure Communication | WSTG-CRYP-01, WSTG-CONF-07 (HSTS) |
+| 4 Headers, 13 XSS | V3 Web Frontend Security, V1 Encoding and Sanitization | WSTG-CONF-12 (CSP), WSTG-CLNT-*, WSTG-INPV-01/02 |
+| 5 CORS | V3 | WSTG-CLNT-07 |
+| 6 Senhas, 2FA | V6 Authentication | WSTG-ATHN-* |
+| 7 Sessões, 8 Cookies, 9 CSRF | V7 Session Management, V3 | WSTG-SESS-* (02 cookies, 05 CSRF) |
+| 10 Acesso, 11 Isolamento | V8 Authorization | WSTG-ATHZ-* (02 contornar, 03 subir privilégio, 04 IDOR) |
+| 12 Injeção, 14 Validação | V1, V2 Validation and Business Logic | WSTG-INPV-* (05 SQL, 12 comando, 19 SSRF) |
+| 15 Uploads | V5 File Handling | WSTG-BUSL-08/09 |
+| 16 Erros e logs | V16 Security Logging and Error Handling | WSTG-ERRH-* |
+| 17 Segredos, K-8 | V11 Cryptography, V13 Configuration, V14 Data Protection | WSTG-CRYP-* |
+| 18 Dependências | V15 Secure Coding and Architecture | WSTG-CONF-* |
+| 19 Limites, 24 W3* | V2 (lógica de negócio, anti-automação) | WSTG-BUSL-* |
+| 24 W1/W2 webhooks, API | V4 API and Web Service, V9 Self-contained Tokens | WSTG-APIT-* |
+
 Regra: se sobrar qualquer **Crítico ou Alto** sem correção, o app **não está pronto**.
 Sem cookie, token, chave ou dado de cliente no relatório nem no diário. Sem "pode permitir": provado ou "hipótese não confirmada".
 
 ---
 Itens P11–P14, W3a–W3e, A8b–A8e, A6b–c, A10b, A4b, S8–S9, F5–F7, I8b, V8, E9, T6b, W1b, I6b–c, W14, W9b, CH11–CH15, V4b, L3b, D7–D14 e as regras de método adaptados do Claude-BugHunter (elementalsouls, CC BY 4.0).
+Itens D15–D19, D1 (modo binário), H9–H10, I8 (endurecimento), I14, E4 (vocabulário), M6, N5 (host/KEV), N7, W2 (detalhes), W3f, W15–W17, CH16–CH18,
+a coluna ASVS/WSTG, o bloco Trojan Source e as ferramentas fixadas da seção 1 vieram da análise de 50 repositórios de segurança (11/12/2026):
+OWASP Cheat Sheet Series, ASVS 5.0, WSTG, MASTG/MASVS, API Security Top 10, Top 10 para LLM e Logging Vocabulary; aquasecurity/trivy;
+anchore/syft e anchore/grype; google/osv-scanner; gitleaks/gitleaks; golang/vuln (govulncheck); securego/gosec; semgrep/semgrep;
+eslint-community/eslint-plugin-security; lirantal/awesome-nodejs-security e lockfile-lint; helmetjs/helmet; ossf/scorecard; zizmorcore/zizmor;
+step-security/harden-runner; MobSF/mobsfscan; future-architect/vuls (só a ideia, GPL); perplexityai/bumblebee; microsoft/agent-governance-toolkit;
+CISA KEV; Trojan Source (Boucher e Anderson, CVE-2021-42574). Nenhum código copiado; só práticas, reescritas aqui.
+
+> Modelos prontos (cópia do Patrimônio): `extras-zima/varredura-imagem.sh` (D15: Trivy + SBOM) e `extras-zima/nuclei/` (regressão por fora). Ver `extras-zima/LEIA-ME.md`.

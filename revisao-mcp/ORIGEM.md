@@ -15,3 +15,8 @@ Regras novas inspiradas na análise do Claude-BugHunter (elementalsouls, CC BY 4
 lê também `.claude-plugin/plugin.json`, `mcp_config.json` e `settings.json` de pasta de plugin; aceita uma pasta como argumento;
 marca REVIEW quando o servidor local carrega código de fora da própria pasta (análise estática do arquivo de entrada);
 lista os nomes dos segredos passados no `env`/`headers` (INFO; MEDIUM se o valor estiver escrito no arquivo). Autoteste: 29 casos.
+
+11/12/2026 (análise de 50 repositórios; ideias do perplexityai/bumblebee e de "MCP rug pull", nada copiado): regra de deriva das
+ferramentas (`--deriva`/`--capturar`, impressão digital sha256 da descrição e do esquema em `mcp-ferramentas.lock.json`, alerta de
+descrição com texto invisível ou ordem à IA) e passo de inventário com bumblebee (versão fixa, quarentena de 7 dias). Autoteste: 36 casos;
+testado também com um servidor MCP falso (aprovar, igual, descrição envenenada, servidor sem versão recusado).

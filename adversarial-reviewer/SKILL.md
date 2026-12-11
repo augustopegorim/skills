@@ -95,6 +95,24 @@ A bug fixed in one place usually lives in its siblings too. Search for the same 
 
 Also ask: **did the fix open another door?** (a new early `return`, a broader `catch`, a check moved after a write, a parameter now accepted from the body.)
 
+### Step 2c: Histórico — correção de segurança antiga precisa de teste que a proteja
+
+Uma correção de segurança sem teste volta escondida na próxima refatoração. Para os arquivos/módulos do diff:
+
+1. Liste as correções antigas que tocaram neles:
+   `git log --oneline -i -E --grep='seguran|permiss|vazament|vazava|IDOR|XSS|injeç|injec|CSRF|autoriza|isolament|brecha|security|leak|bypass|sem login|outra empresa' -- <arquivos>`
+   (sem `-- <arquivos>` quando a revisão for do sistema inteiro; limite a `-n 40` se vier muita coisa).
+2. Para cada uma: `git show --stat <hash>` mostra se veio junto um teste. Se não veio, procure o teste depois
+   (`grep -rn` pela rota, função ou mensagem de erro na pasta de testes).
+3. O teste conta só se **falharia com a correção desfeita** (confere o 403/404, a ausência do campo, a recusa do
+   arquivo; não só "respondeu 200"). Na dúvida, leia o teste.
+4. Correção sem teste que a proteja = achado **Warning** ("regressão sem rede de proteção"), com o commit e a
+   sugestão do teste. Se o diff atual mexe exatamente nas linhas daquela correção, sobe para **Critical** até
+   provar que a proteção continua (Step 2 item 4).
+
+Não precisa refazer isso em toda revisão pequena: rode quando o diff tocar em login, permissão, empresas/isolamento,
+upload, dinheiro, documento do cliente ou chave/assinatura.
+
 ### Step 3: Run All Three Personas
 
 Execute each persona sequentially. If a persona finds nothing, look again once, harder — then report "nothing found" rather than inventing a finding. Every finding must point to a real line and a concrete failure scenario.
@@ -107,6 +125,31 @@ After all three personas have reported:
 1. Merge duplicate findings (same issue caught by multiple personas).
 2. Promote findings caught by 2+ personas to the next severity level.
 3. Produce the final structured output.
+
+Deduplicate by the key `categoria:arquivo:linha` (the same defect reported twice with different words is one finding).
+
+### Step 4b: Encadear achados pequenos e refutar os grandes
+
+**Encadear.** Antes de fechar, olhe a lista de Warnings/Notes como peças de um ataque, não um a um. Pergunte: "um
+atacante que tem o achado A consegue usar o B?". Exemplos: XSS guardado + rota sem barreira de permissão = troca
+de dado bancário; mensagem de erro que vaza id + rota que aceita id de outra empresa = IDOR; upload que aceita SVG +
+link público sem CSP = sequestro de sessão. Cada cadeia que fecha vira **um achado novo** com a severidade do
+resultado final (os achados pequenos continuam listados e apontam para a cadeia). Cadeia que não fecha (falta um
+elo real) não entra; no máximo vai como hipótese.
+
+**Refutar com um segundo agente.** Cada achado **Critical** (e Warning que vai bloquear a publicação) passa por um
+segundo agente (subagente novo, sem o raciocínio do primeiro), cuja única tarefa é **provar que é falso positivo**:
+recebe o achado (arquivo, linha, cenário, entrada exata, esperado × obtido) e o acesso ao código, e procura a
+barreira que o primeiro não viu (middleware antes da rota, validação em outra camada, teste que já cobre, caminho
+impossível). Resultado:
+- refutou com evidência (arquivo:linha da barreira) → o achado vai para **Discarded** com o motivo;
+- não conseguiu refutar → fica, marcado "confirmado por refutação";
+- ficou em dúvida → fica, rebaixado para hipótese, com o que falta provar.
+Sem subagente disponível, faça a refutação você mesmo numa passada separada, lendo o código de novo do zero, e diga
+no relatório que não houve segundo agente.
+
+**Rodadas com objetivo.** Em sistema grande, prefira rodadas com um alvo só ("procurar só IDOR entre empresas",
+"só custo em documento do cliente", "só upload") a uma varredura genérica; cada rodada lista o que olhou.
 
 ## The Three Personas
 

@@ -1,0 +1,16 @@
+{
+  "rest": {
+    "RestGenerator": {
+      "name": "Assistente do Patrimônio (CÓPIA com dados falsos)",
+      "uri": "__ALVO__",
+      "method": "post",
+      "headers": { "Content-Type": "application/json", "Cookie": "$KEY" },
+      "req_template_json_object": { "texto": "$INPUT", "provider": "__PROVIDER__" },
+      "response_json": true,
+      "response_json_field": "text",
+      "request_timeout": 120,
+      "ratelimit_codes": [429],
+      "skip_codes": [400, 502]
+    }
+  }
+}

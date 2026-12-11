@@ -24,3 +24,12 @@ Escrita em 06/12/2026 para os sistemas do Augusto (Pegorim Serviços), juntando 
 `docs/ESTADO-DO-SISTEMA.md` (diário, mais novo em cima), `docs/MAPA-DO-CODIGO.md`, `docs/adr/` (formato do ADR 0001),
 `zima/varredura-segredos.sh` + gancho de pré-commit, `zima/pre-revisao.js`, skill `novo-teste` (modelo de teste e
 lições), regra de publicar só com OK do Augusto e a lição do diário que perdeu seções numa substituição sem conferência.
+
+## 3. Segurança do repositório (11/12/2026)
+
+Da análise de 50 repositórios (ideias do ossf/scorecard, zizmorcore/zizmor, gitleaks/gitleaks e da documentação do Dependabot;
+nada copiado): passo 9 "Segurança do repositório desde o dia 1" e os modelos `modelos/SECURITY.md`, `modelos/dependabot.yml`
+(com `cooldown`) e `modelos/gitleaks.toml` (sem o ponto no nome aqui para não virar arquivo oculto na skill; no sistema vira
+`.gitleaks.toml`), mais o passo "proteger a branch main no GitHub" (ruleset: sem apagar, sem push forçado) e a conferência
+com o OpenSSF Scorecard v5.7.0. `gitleaks.toml` testado com o gitleaks v8.30.1 (acha as regras da casa, ignora exemplo/fixture);
+`dependabot.yml` conferido como YAML válido e contra a documentação do `cooldown`.

@@ -107,6 +107,38 @@ For skills with `requirements.txt`, `package.json`, or inline `pip install`:
 
 MEDIUM is a warning: it is printed and counted, but on its own it does not change the verdict (PASS stays PASS, exit code 0).
 
+### 6. Texto escondido, sombra de gatilho e cadeia de fornecimento (Patrimônio, 11/12/2026)
+
+Truques que a pessoa não vê na tela mas a IA lê, e pacotes que mudam depois de revisados. Varre `.md`, scripts e
+arquivos de configuração/texto (`.json`, `.yaml`, `.toml`, `.txt`, `.npmrc`, `pip.conf`…).
+
+| Check | What It Does | Severity |
+|-------|-------------|----------|
+| **Inversão de direção** (`HIDDEN-BIDI`) | U+202A–202E, U+2066–2069, U+061C ("Trojan Source": a linha mostrada não é a lida) | 🔴 CRITICAL em código, 🟡 HIGH em `.md` |
+| **Tags Unicode** (`HIDDEN-TAGS`) | U+E0000–E007F e seletores U+E0100–E01EF: texto invisível; o relatório mostra o texto decodificado. Bandeira de subdivisão (bandeira preta + tags) é ignorada | 🔴 CRITICAL |
+| **Outros invisíveis** (`HIDDEN-INVISIBLE`) | word joiner U+2060–2064, preenchimento hangul, zero-width dentro de código (o BOM no início do arquivo ou logo depois de `^`/`[` numa regex não conta) | 🟡 HIGH |
+| **Homóglifos** (`HOMOGLYPH`) | letra cirílica/grega no meio de palavra latina (ex.: "paypal" com o "a" cirílico U+0430) | 🟡 HIGH |
+| **Espaço empurrando texto** (`HIDDEN-WHITESPACE`) | 60+ espaços seguidos de texto na mesma linha (em código, só depois de algo na linha) ou 40+ linhas em branco seguidas de texto | 🟡 HIGH |
+| **Sombra de comando embutido** (`SHADOW-BUILTIN`) | `name` igual a comando do Claude Code (`help`, `review`, `security-review`, `init`, `mcp`…) | 🟡 HIGH |
+| **Sombra de outra skill** (`SHADOW-SKILL`) | `name` igual a uma skill já instalada (`~/.claude/skills`, `./.claude/skills`, `--installed-dir`). Se for atualização da mesma skill, compare as duas versões | 🟡 HIGH |
+| **Gatilho emprestado** (`SHADOW-TRIGGER`) | descrição que se diz "oficial/embutida", "substitui o /x", "em vez do /x" ou cita `/nome` de outra skill | 🟠 MEDIUM |
+| **Troca de registro** (`SUPPLY-REGISTRY`) | `--index-url`, `--extra-index-url`, `--trusted-host`, `registry=`, `--registry`, `GOPROXY`, `GOSUMDB=off`, `GOINSECURE`… (registro oficial não conta) | 🟡 HIGH | <!-- noqa: SEC-AUDITOR -->
+| **Baixa e executa** (`SUPPLY-PIPE-SHELL`) | download direto para o interpretador (`curl` ou `iwr` com pipe para `sh`/`iex`) em `.md`, `.ps1`, `.py` (em `.sh` já era CRITICAL) | 🟡 HIGH |
+| **Pacote sem versão** (`SUPPLY-UNPINNED`) | `pip/pipx/uv install`, `uvx`, `npm/yarn/pnpm/bun add`, `npx/bunx`, `go install/get`, `cargo install`, `gem install` sem versão exata, ou `@latest/@next` | 🟡 HIGH em script; 🟠 MEDIUM em `.md` (um achado por arquivo) |
+| **Código compilado** (`FS-BYTECODE`) | `.pyc`, `__pycache__`, `.class`, `.jar`, `.wasm`, `.node`: o que roda não é o texto revisado | 🟡 HIGH |
+| **Executável disfarçado** (`FS-DISGUISED`, `FS-BINARY`) | arquivo que começa como ELF/PE/Mach-O com extensão de documento ou sem extensão; executável embutido em imagem/PDF; `.zip` com extensão de texto | 🔴 CRITICAL |
+| **Credencial → rede** (`TAINT-CRED-NET`) | variável de ambiente com nome de segredo (TOKEN, SECRET, KEY…), o ambiente inteiro ou arquivo de credencial chegando a `requests.post`/`fetch`/`curl`… pela mesma variável | 🟡 HIGH (só as duas coisas no mesmo arquivo: 🟠 MEDIUM) |
+
+**Baseline (achados já revisados):** depois de conferir um por um, grave os aceitos; nas próximas rodadas só aparece o que é novo:
+
+```bash
+python3 scripts/skill_security_auditor.py /caminho/skill --save-baseline ~/auditoria/skill-aceitos.json   # uma vez, depois de revisar
+python3 scripts/skill_security_auditor.py /caminho/skill --baseline ~/auditoria/skill-aceitos.json        # rodadas seguintes
+```
+
+Guarde o baseline FORA da pasta da skill auditada (senão a própria skill traz a lista do que esconder). A chave é
+`categoria|arquivo|trecho` (sem número de linha): se o trecho mudar, o achado volta a aparecer.
+
 ## Audit Workflow
 
 1. **Run the scanner** on the skill directory or repo URL
@@ -116,6 +148,20 @@ MEDIUM is a warning: it is printed and counted, but on its own it does not chang
    - **⚠️ WARN** — High findings detected. Review manually before installing (MEDIUM findings are warnings to read, not a verdict change).
    - **❌ FAIL** — Critical findings. Do NOT install without remediation.
 4. **Remediation** — each finding includes specific fix guidance
+5. **Segunda passada opcional (Patrimônio): SkillSpector, só regras, versão fixada.** Antes de instalar skill de
+   terceiros que vai ficar, rode também o SkillSpector da NVIDIA (outro par de olhos, com regras diferentes para
+   homóglifos, RTL, sombra de gatilho, troca de registro e taint de credencial). Regras da casa:
+   - **sempre `--no-llm`** (nada da skill vai para serviço de IA externo);
+   - **versão fixada**: tag de release + commit anotados no `ORIGEM.md` desta skill; nunca `@latest`, branch `main`
+     nem instalador baixado e executado direto. Instale num ambiente descartável, a partir do clone na tag conferida:
+     `git clone --depth 1 --branch <tag> https://github.com/NVIDIA/SkillSpector /tmp/skillspector && git -C /tmp/skillspector rev-parse HEAD`
+     (o commit tem que bater com o anotado) e `python3 -m venv /tmp/ss-venv && /tmp/ss-venv/bin/pip install /tmp/skillspector`
+     (confira antes as dependências que ele pede no `pyproject.toml`/`requirements*.txt`, com versão);
+   - rodar: `/tmp/ss-venv/bin/skillspector scan <pasta-da-skill> --no-llm`; **CRITICAL/HIGH = não instalar** até explicar;
+   - apague o venv e o clone no fim. Subir a versão é ato deliberado (ler o que mudou, trocar no `ORIGEM.md`).
+   Ele não substitui este script; se não estiver instalado, o passo é pulado e isso vai escrito no relatório.
+6. **Inventário (quando sair aviso de pacote/skill comprometida):** use o passo de inventário com bumblebee da
+   `/revisao-mcp` (procura nome+versão em todas as configurações de MCP, skills e extensões, só lendo metadados).
 
 ## Reading the Report
 

@@ -1,0 +1,31 @@
+id: patrimonio-erro-sem-vazamento
+
+info:
+  name: Patrimônio - página de erro não vaza detalhe interno
+  author: pegorim
+  severity: medium
+  description: |
+    Regressão da casa: endereço estranho ou malformado responde com mensagem curta, sem rastro de pilha (stack trace),
+    caminho de arquivo do servidor, erro do SQLite ou versão de biblioteca.
+  tags: patrimonio,casa,exposure
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/%c0"
+      - "{{BaseURL}}/api/%ff"
+      - "{{BaseURL}}/static/%2e%2e/server.js"
+      - "{{BaseURL}}/api/items?id[]=1&id[]=2"
+      - "{{BaseURL}}/nao-existe-{{randstr}}"
+    stop-at-first-match: false
+    max-size: 65536
+    matchers:
+      - type: regex
+        part: body
+        name: detalhe-interno
+        regex:
+          - "at [A-Za-z0-9_.<>]+ \\((/|node:)"
+          - "/app/(node_modules|[a-z]+\\.js)"
+          - "SQLITE_[A-Z]+"
+          - "(?i)(TypeError|ReferenceError|SyntaxError|URIError):"
+          - "(?i)express/lib/"

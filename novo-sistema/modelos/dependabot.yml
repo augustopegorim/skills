@@ -1,0 +1,57 @@
+# Modelo da skill novo-sistema. Copie para .github/dependabot.yml (o nome do arquivo de destino tem que ser exatamente esse).
+# O que faz: o GitHub abre um pedido de atualização (PR) quando sai versão nova de uma biblioteca — mas só depois de
+# uma QUARENTENA ("cooldown"): versão recém-publicada não entra na hora. Pacote sequestrado costuma ser descoberto e
+# retirado nos primeiros dias; esperar evita trazer exatamente essa versão.
+# Correção de SEGURANÇA (alerta do Dependabot) não espera a quarentena.
+# Apague os blocos dos ecossistemas que o sistema não usa. Nenhum PR é aceito sem rodar os testes e ler o que mudou.
+version: 2
+updates:
+  - package-ecosystem: "npm"          # package.json / package-lock.json
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Sao_Paulo"
+    cooldown:
+      default-days: 7                 # nada com menos de 7 dias de publicado
+      semver-major-days: 30           # versão "grande" (pode quebrar): 30 dias
+      semver-minor-days: 7
+      semver-patch-days: 3
+    open-pull-requests-limit: 5
+    groups:
+      miudas:                         # junta as atualizações pequenas num PR só
+        update-types: ["minor", "patch"]
+    labels: ["dependencias"]
+    commit-message:
+      prefix: "Dependências"
+
+  - package-ecosystem: "gomod"        # go.mod (agentes em Go); ajuste a pasta
+    directory: "/monitor-agent"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      timezone: "America/Sao_Paulo"
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    open-pull-requests-limit: 3
+    labels: ["dependencias"]
+
+  - package-ecosystem: "docker"       # FROM do Dockerfile (fixe a imagem por versão@sha256 no Dockerfile)
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      timezone: "America/Sao_Paulo"
+    cooldown:
+      default-days: 7
+    labels: ["dependencias"]
+
+  - package-ecosystem: "github-actions"   # só se existir .github/workflows/ (fixe cada action pelo hash do commit)
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      timezone: "America/Sao_Paulo"
+    cooldown:
+      default-days: 7
+    labels: ["dependencias"]

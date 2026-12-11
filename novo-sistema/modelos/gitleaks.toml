@@ -1,0 +1,60 @@
+# Modelo da skill novo-sistema. Copie para .gitleaks.toml na raiz do repositório (com o ponto na frente).
+# O que faz: as regras padrão do gitleaks (chaves de nuvem, tokens do GitHub, chaves privadas…) + as regras da casa,
+# e a lista do que NÃO é segredo (arquivo de exemplo, dado de teste falso).
+# Uso (gitleaks v8.30.1, versão fixa; nunca @latest):
+#   gitleaks git -v --redact --no-banner --max-decode-depth 2 --max-archive-depth 2 --config .gitleaks.toml .
+#   gitleaks dir -v --redact --no-banner --config .gitleaks.toml .      (só a pasta, sem o histórico)
+# Achado falso de verdade (já conferido): baseline, `--baseline-path gitleaks-base.json`, e não afrouxar a regra.
+title = "Regras de segredo — <NOME DO SISTEMA>"
+
+[extend]
+useDefault = true            # mantém todas as regras padrão do gitleaks
+
+# ---- regras da casa (ajuste ao sistema) ----
+
+[[rules]]
+id = "casa-chave-anthropic"
+description = "Chave da API da Anthropic"
+regex = '''sk-ant-[A-Za-z0-9_-]{20,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "casa-token-cloudflare-tunel"
+description = "Token do túnel da Cloudflare (cloudflared)"
+regex = '''(?i)(?:TUNNEL_TOKEN|tunnel[_-]?token)\s*[=:]\s*['"]?(ey[A-Za-z0-9_-]{60,})'''
+secretGroup = 1
+keywords = ["tunnel"]
+
+[[rules]]
+id = "casa-senha-certificado"
+description = "Senha de certificado A1 / .p12 / .pfx escrita no código"
+regex = '''(?i)(?:CERT|PFX|P12|A1)[A-Z_]*(?:PASS|SENHA)[A-Z_]*\s*[=:]\s*['"]([^'"\s$]{6,})['"]?'''
+secretGroup = 1
+keywords = ["pass", "senha"]
+
+[[rules]]
+id = "casa-chave-privada-assinatura"
+description = "Chave privada de assinatura (agentes, app, pós-quântica) em PEM ou base64 longo"
+regex = '''-----BEGIN (?:ENCRYPTED |EC |OPENSSH |RSA )?PRIVATE KEY-----'''
+keywords = ["private key"]
+
+[[rules]]
+id = "casa-webhook-whatsapp"
+description = "Segredo de webhook / token de verificação"
+regex = '''(?i)(?:WEBHOOK|VERIFY)[A-Z_]*(?:SECRET|TOKEN)\s*[=:]\s*['"]?([A-Za-z0-9_\-]{16,})'''
+secretGroup = 1
+keywords = ["webhook", "verify"]
+
+# ---- o que NÃO é segredo ----
+[[allowlists]]
+description = "Arquivos de exemplo, dados de teste falsos e coisas geradas"
+paths = [
+  '''(?:^|/)\.env\.example$''',
+  '''(?:^|/)docker-compose\.example\.ya?ml$''',
+  '''(?:^|/)(?:package-lock\.json|go\.sum)$''',
+  '''(?:^|/)testes?/fixtures?/''',
+]
+# valores claramente falsos usados em exemplo e teste
+regexes = [
+  '''(?i)(?:exemplo|example|fake|falso|dummy|xxxxx|changeme|troque-?me|<[a-z_ -]+>)''',
+]

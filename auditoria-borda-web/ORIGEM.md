@@ -21,3 +21,8 @@ TLS 1.0/1.1; SPF/DMARC/CAA; CSP com curinga/CDN aberta e `polyfill.io`; `--compa
 (`BORDA_PROPRIOS`/`--autorizado`). Nada foi copiado literalmente: as ideias viraram verificações escritas do zero em `borda.sh`,
 só leitura (GET/HEAD/OPTIONS com limite de tempo), conferidas contra um servidor falso vulnerável e contra o sistema real.
 Licença CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ (atribuição: elementalsouls, Claude-BugHunter).
+11/12/2026 (análise de 50 repositórios; ideias do helmetjs/helmet, zaproxy/zaproxy e projectdiscovery/nuclei, nada copiado):
+borda.sh passa a conferir pelo valor Origin-Agent-Cluster, X-Permitted-Cross-Domain-Policies, X-DNS-Prefetch-Control e
+script-src-attr da CSP (testado contra servidor falso bom/ruim e contra https://assistente.patrimoniocode.com). SKILL.md ganhou o
+passo opcional "motor de regras": ZAP baseline 2.17.1 por digest e nuclei v3.11.1 com checksum, só modelos da casa, -dut,
+sem modelos de código; varredura ATIVA só na cópia descartável.

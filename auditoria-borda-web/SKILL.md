@@ -1,6 +1,6 @@
 ---
 name: auditoria-borda-web
-description: Sondagem passiva da borda de um site ou API publicados (o que qualquer pessoa na internet enxerga): arquivos expostos (.git, .env, lockfiles, dumps), mapas de código, cabeçalhos (HSTS, CSP, clickjacking), cookies, CORS, páginas de erro que vazam, certificado e TLS antigo, documentação de API exposta, segredo no JavaScript público, cache guardando dado de logado, cabeçalhos de host refletidos, SPF/DMARC/CAA do domínio, security.txt e (opcional, só em site seu) envenenamento de cache. Use antes de lançar, depois de mudar Cloudflare/proxy/túnel, ou ao pedirem "teste o site por fora". Só leitura (GET/HEAD/OPTIONS com limite de tempo). Não substitui o /checkup-seguranca.
+description: Sondagem passiva da borda de um site ou API publicados (o que qualquer pessoa na internet enxerga): arquivos expostos (.git, .env, lockfiles, dumps), mapas de código, cabeçalhos (HSTS, CSP, clickjacking), cookies, CORS, páginas de erro que vazam, certificado e TLS antigo, documentação de API exposta, segredo no JavaScript público, cache guardando dado de logado, cabeçalhos de host refletidos, SPF/DMARC/CAA do domínio, security.txt e (opcional, só em site seu) envenenamento de cache; passo opcional de motor de regras (ZAP baseline passivo e nuclei com modelos da casa, versões fixas). Use antes de lançar, depois de mudar Cloudflare/proxy/túnel, ou ao pedirem "teste o site por fora". Só leitura (GET/HEAD/OPTIONS com limite de tempo). Não substitui o /checkup-seguranca.
 ---
 
 # Auditoria da borda do site
@@ -45,6 +45,9 @@ bash ~/.claude/skills/auditoria-borda-web/borda.sh https://seu-dominio.com.br
    nosniff, **clickjacking pelo VALOR** (`frame-ancestors *`/`https:` = falha; sem `X-Frame-Options DENY/SAMEORIGIN` e sem
    `frame-ancestors 'none'/'self'` = falha; confere também `/login` se existir), Referrer-Policy, Permissions-Policy,
    `X-Powered-By`/`Server` com versão, flags dos cookies e **cookie com `Domain=`** (vale para todos os subdomínios; prefira `__Host-`).
+   Desde 11/12/2026, também os do padrão Helmet, pelo VALOR: `Origin-Agent-Cluster: ?1`, `X-Permitted-Cross-Domain-Policies: none`,
+   `X-DNS-Prefetch-Control: off` (ausente ou outro valor = BAIXO) e **`script-src-attr 'none'`** na CSP (com `'unsafe-inline'` = MÉDIO;
+   ausente = BAIXO, e a mensagem diz se o `script-src` atual já barra `onclick=`/`onerror=` ou não).
 5. CORS: origem inventada, `null`, imitações do domínio (`https://dominio.evil.example`, `https://evildominio`) e `http://`
    sem s. Ecoar a origem **com credenciais** = ALTO. Também o **preflight** (`OPTIONS` pedindo `DELETE` de origem estranha em `/api/x`).
 6. Páginas de erro (404 e JSON quebrado): não podem mostrar pilha de erro, caminho de arquivo, SQL **nem a página padrão do framework** ("Cannot GET /x" entrega que é Express). E o `Last-Modified` da página inicial (mostra quando o sistema foi atualizado).
@@ -62,6 +65,64 @@ bash ~/.claude/skills/auditoria-borda-web/borda.sh https://seu-dominio.com.br
     DNS por HTTPS da Cloudflare (`cloudflare-dns.com`, só o nome do domínio vai na consulta); sem nenhum, "não testado".
     Domínio que **não manda e-mail**: `TXT v=spf1 -all` e `TXT _dmarc v=DMARC1; p=reject`.
 12. (opcional, `--sonda-cache`) envenenamento de cache confirmado.
+
+## Passo opcional: motor de regras (ZAP baseline + nuclei com modelos da casa)
+O `borda.sh` é curl com lista fixa. Para uma segunda opinião com motor de regras, depois do deploy ou uma vez por semana:
+
+**Regra de ouro: contra produção, SÓ o que é passivo.** Varredura **ATIVA** (ZAP active scan / `zap-full-scan.py` /
+`zap-api-scan.py`, nuclei com `fuzz`/`intrusive`, sqlmap, dalfox, varredura com login) **só numa cópia descartável**
+(o contêiner do `/usertest`, com cópia do banco e dados falsos), nunca no site no ar: ela manda formulários, grava dados e
+pode derrubar o sistema. Sem autorização por escrito do dono, nem a passiva em site de terceiros.
+
+**Ferramentas sempre com versão fixa** (nunca `:latest`, `:stable`, `@latest` nem instalador baixado e executado direto; uma versão do Trivy já saiu
+maliciosa). Subir de versão é ato deliberado: ler o que mudou, trocar o número e o hash aqui e no `ORIGEM.md`.
+
+1. **ZAP baseline (só passivo: navega e olha as respostas, não ataca)** — versão fixada em 11/12/2026: ZAP 2.17.1
+   (`ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c`).
+   ```bash
+   mkdir -p ~/zap && cd ~/zap
+   IMG=ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+   # 1ª vez: gera o arquivo de regras (cada alerta vira IGNORE/WARN/FAIL; versione esse arquivo no Git do projeto)
+   docker run --rm -v "$PWD:/zap/wrk:rw" "$IMG" zap-baseline.py -t https://SEU-SITE -g zap-rules.conf -m 2
+   # depois: com as regras, relatório JSON; compare com o da rodada anterior e trate só o que é NOVO
+   docker run --rm -v "$PWD:/zap/wrk:rw" "$IMG" zap-baseline.py -t https://SEU-SITE -c zap-rules.conf -J zap.json -m 2
+   ```
+   O que importa: cookie sem `HttpOnly/Secure/SameSite`, CSP ausente em página de erro ou arquivo, mensagem de erro que vaza,
+   token na URL. Código de saída 1 = FAIL, 2 = WARN.
+2. **nuclei só com os modelos da casa** — versão fixada em 11/12/2026: nuclei v3.11.1, binário oficial com checksum conferido:
+   ```bash
+   V=3.11.1; cd /tmp
+   curl -fsSLO https://github.com/projectdiscovery/nuclei/releases/download/v$V/nuclei_${V}_linux_amd64.zip
+   curl -fsSLO https://github.com/projectdiscovery/nuclei/releases/download/v$V/nuclei_${V}_checksums.txt
+   grep " nuclei_${V}_linux_amd64.zip$" nuclei_${V}_checksums.txt | sha256sum -c - && unzip -o nuclei_${V}_linux_amd64.zip nuclei
+   ./nuclei -version -duc
+   ```
+   Rodar **só** a pasta de modelos do projeto (ex.: `zima/nuclei/` no Patrimônio), sem baixar a coleção pública:
+   ```bash
+   ./nuclei -duc -dut -u https://SEU-SITE -t zima/nuclei/ -s medium,high,critical -etags dos,fuzz,intrusive -rl 20 -jsonl -o nuclei.jsonl
+   ```
+   - `-dut` recusa modelo sem assinatura; `-duc` não atualiza sozinho. **Nunca** `-code`, `-lfa`, `-file`, nem `-turl`/`-t`
+     apontando para modelo de terceiros: modelo de código executa comando na máquina que roda o scanner.
+   - Os modelos da casa são testes de regressão de exposição (não ataques). Exemplo (`zima/nuclei/env-404.yaml`):
+     ```yaml
+     id: casa-env-exposto
+     info: {name: ".env, .git e /data não podem abrir", author: pegorim, severity: high}
+     http:
+       - method: GET
+         path: ["{{BaseURL}}/.env", "{{BaseURL}}/.git/HEAD", "{{BaseURL}}/data/"]
+         matchers-condition: and
+         matchers:
+           - {type: status, status: [200]}
+           - {type: word, part: body, negative: true, words: ["<!doctype html", "<html"]}
+     ```
+     Outros da casa: API sem sessão responde 401; o link público do cliente não contém "custo"/"lucro".
+   - Modelo próprio não tem a assinatura da ProjectDiscovery, então com `-dut` ele é recusado. Duas saídas: assinar a pasta
+     com a sua chave (`./nuclei -sign -t zima/nuclei/`; a chave fica em `~/.config/nuclei/keys/`, fora do Git; confira a
+     opção no `./nuclei -h` da versão fixada) **ou** rodar só essa pasta sem `-dut`, sabendo que ali estão apenas os seus
+     arquivos revisados e nenhum outro `-t`. Modelo do tipo `code` nunca entra.
+3. **Calibrar antes de confiar no "nada encontrado"** (opcional): rode as mesmas ferramentas contra um OWASP Juice Shop
+   local, sem porta exposta (`docker run --rm -p 127.0.0.1:3001:3000 bkimminich/juice-shop:<versão fixa>`), e confira que
+   elas acham as falhas conhecidas.
 
 ## O que NÃO prova (diga isto ao dono)
 Esta sondagem só vê a **borda pública**. Passar aqui **não** prova: acesso entre usuários/empresas (IDOR), login e sessão,

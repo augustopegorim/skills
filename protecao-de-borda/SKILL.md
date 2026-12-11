@@ -1,6 +1,6 @@
 ---
 name: protecao-de-borda
-description: Proteção dos sistemas expostos ("da beira") e detecção de varredura de portas — firewall que nasce fechado (nftables, entrada e saída), limite por origem, porta fechada virando sensor (log com prefixo → rsyslog TLS → coletor), Windows evento 5157, regras Sigma de varredura (15 portas/1 min; 10 sistemas/5 min) e o que fazer quando o alerta toca. Use ao publicar/expor qualquer sistema do Augusto (Patrimônio, Midermato, Lunamar, Armazém, Vidraçaria, Zima/Proxmox), ao revisar portas abertas, ou ao pedirem "proteção de borda", "exposição", "varredura de portas", "nftables", "Sigma".
+description: Proteção dos sistemas expostos ("da beira") e detecção de varredura de portas — firewall que nasce fechado (nftables, entrada e saída), limite por origem, porta fechada virando sensor (log com prefixo → rsyslog TLS → coletor), Windows evento 5157, regras Sigma de varredura (15 portas/1 min; 10 sistemas/5 min), o que fazer quando o alerta toca, falhas no sistema dos hosts (Trivy rootfs com versão fixa, KEV, reinício pendente) e iscas (honeytokens) na rede e no sistema. Use ao publicar/expor qualquer sistema do Augusto (Patrimônio, Midermato, Lunamar, Armazém, Vidraçaria, Zima/Proxmox), ao revisar portas abertas, ou ao pedirem "proteção de borda", "exposição", "varredura de portas", "nftables", "Sigma".
 ---
 
 # Proteção da borda (sistemas expostos)
@@ -38,6 +38,71 @@ Regras de ouro para qualquer sistema novo:
 - porta aberta de propósito na internet (ex.: RustDesk 21115-21119) → limite por origem + log + regra Sigma;
 - todo sistema exposto tem **dono** e entra no inventário (o Patrimônio).
 - Depois de mexer: `/auditoria-borda-web` (de fora) e esta skill (de dentro).
+
+## Hosts: falhas no sistema operacional e "atualizado mas não reiniciado"
+Firewall fechado não adianta se o sistema da própria máquina (Zima, Raspberry, OPNsense, servidor de cliente) tem falha
+conhecida que já está sendo explorada. Uma vez por semana (e depois de aviso grave):
+
+1. **Varredura dos pacotes do sistema** — Trivy em contêiner, **versão fixa por digest** (nunca `latest` nem `install.sh`;
+   a v0.69.4 saiu maliciosa). Fixada em 11/12/2026: `aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36`.
+   ```bash
+   IMG=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+   docker run --rm -v /:/host:ro -v /root/.cache/trivy:/root/.cache/trivy "$IMG" rootfs --quiet \
+     --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --timeout 15m -f json \
+     --skip-dirs '/host/proc,/host/sys,/host/media,/host/mnt,/host/DATA,/host/home,/host/tmp,/host/var/lib/docker' \
+     /host > trivy-host-$(hostname)-$(date +%F).json
+   ```
+   - **Pule os discos de dados** (`/media`, `/DATA`, `/mnt`…): sem isso ele entra em backup/OneDrive e estoura o tempo
+     (aconteceu no Zima em 11/12/2026). `--pkg-types os` olha só os pacotes do sistema.
+   - **ZimaOS não é reconhecido** (não é Debian/Alpine): o Trivy responde sem sistema e com 0 falhas, o que **não** quer dizer
+     seguro. No Zima vale manter o ZimaOS atualizado pela tela dele e varrer as **imagens** dos contêineres (`trivy image`).
+     Raspberry Pi OS, Debian e Ubuntu são reconhecidos.
+   - **OPNsense (FreeBSD)**: o Trivy não cobre; use o dele: *System › Firmware › Run an audit › Security* (ou `pkg audit -F` no console).
+   - **vuls** (future-architect/vuls, v0.43.0 em 11/12/2026) é alternativa para vários servidores Linux de uma vez; licença GPL:
+     só como ferramenta separada, nunca copiar código para o Patrimônio/PMon.
+2. **Prioridade pelo KEV** (catálogo da CISA de falhas **exploradas de verdade**): falha do relatório que está no KEV = corrigir hoje.
+   ```bash
+   curl -fsS -o kev.json https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+   python3 -c "import json,sys;k={v['cveID'] for v in json.load(open('kev.json'))['vulnerabilities']};r=json.load(open(sys.argv[1]));c={v['VulnerabilityID'] for x in r.get('Results') or [] for v in x.get('Vulnerabilities') or []};print('altas/críticas:',len(c),'| no KEV (corrigir hoje):',sorted(c&k))" trivy-host-AAAA.json
+   ```
+3. **Reinício pendente** (atualizou, mas continua rodando o código velho — a falha segue aberta):
+   - Debian/Raspberry/Ubuntu: se existe `/var/run/reboot-required`, falta reiniciar; `needrestart -b` lista kernel e serviços
+     com biblioteca velha (`NEEDRESTART-KSTA: 3` = kernel novo instalado e o antigo rodando).
+   - Conferência simples em qualquer Linux: `uname -r` (o que roda) × o kernel mais novo instalado (`ls /boot/vmlinuz-*` ou
+     `dpkg -l 'linux-image-*'`). Diferentes = reinício pendente.
+   - RHEL/Fedora: `needs-restarting -r`. OPNsense: a tela *Firmware* avisa quando a atualização pede reinício.
+   - Marque o reinício para o horário combinado (avise o cliente) e confira depois que tudo voltou.
+4. **Nos clientes (ideia para o PMon)**: o agente manda só a **lista de pacotes** (dpkg/rpm, sem root, sem carga) e o servidor
+   cruza com a base de falhas e o KEV; alerta também "reinício pendente há mais de N dias". Ideia do vuls, código nosso.
+
+## Iscas (honeytokens): o invasor se denuncia sozinho
+Coisa que **ninguém legítimo toca**; qualquer toque é alerta ALTO na hora (sem limiar, sem esperar 15 portas). Barato e quase
+sem falso positivo. Onde pôr:
+
+- **Na rede (IP e portas isca):** um IP sem uso em cada rede/VLAN (ex.: `192.168.1.250` no Raspberry:
+  `ip addr add 192.168.1.250/24 dev eth0`, e fixe na configuração de rede para sobreviver ao reinício), com portas que atraem
+  varredura, registrando pelo mesmo caminho da camada 2:
+  ```
+  table inet isca {
+    chain entrada {
+      type filter hook input priority -10; policy accept;
+      ip daddr 192.168.1.250 tcp dport { 21, 22, 23, 445, 1433, 3306, 3389, 5900, 8080 } log prefix "BORDA-ISCA: " level warn drop
+      ip daddr 192.168.1.250 udp dport { 161, 1900 } log prefix "BORDA-ISCA: " level warn drop
+    }
+  }
+  ```
+  O `rsyslog-borda.conf` já manda tudo que começa com `BORDA-` ao coletor. No coletor, a regra é a da conexão bloqueada
+  filtrando `BORDA-ISCA` e **sem** correlação (1 evento basta). Exclua só o scanner autorizado (o Monitor, se ele varre a faixa),
+  e cadastre o IP isca no Patrimônio como "isca" para ninguém usá-lo.
+- **No sistema:** usuário isca no banco (nome tentador, login sempre recusado + alerta), credencial falsa no `.env.example` e no
+  `docker-compose` de modelo (com cara de chave real, mas que só serve para disparar o alerta), chave MCP isca e URL isca
+  (ex.: `/api/admin/backup-antigo`, responde 404 normal e avisa no Monitor/celular). Isso é código do sistema: ver o `/checkup-seguranca`.
+- **Nas máquinas dos clientes (com autorização do cliente):** arquivo isca de nome tentador (ex.: `senhas-banco.xlsx`) com
+  auditoria de acesso do Windows (SACL → evento 4663) coletada pelo PMon.
+
+Regras das iscas: **nunca** um segredo de verdade nem dado pessoal (LGPD); **uma isca diferente por lugar** (para saber de onde
+vazou); a lista de quais são iscas fica fora do Git público; o alerta chega no celular, não só no log; depois de criar, toque
+cada isca uma vez de propósito, veja o alerta chegar e registre no diário.
 
 ## Teste: IP do visitante forjado contra rota "só VPN" (de dentro)
 Rota "só VPN"/"só rede interna" decide pelo IP do visitante. Atrás da Cloudflare esse IP vem no cabeçalho `CF-Connecting-IP`

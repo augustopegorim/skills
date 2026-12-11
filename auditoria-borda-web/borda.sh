@@ -164,6 +164,14 @@ if [ -z "$csp" ]; then medio "sem Content-Security-Policy"; else
     esac
   done
   [ -n "$cur" ] && medio "CSP aceita script de lugar aberto (qualquer um publica lá):$cur" || ok "CSP sem curinga/CDN aberta em script-src"
+  # script-src-attr (padrão Helmet: 'none'): barra onclick=/onerror= escritos no HTML; sem ela vale o script-src
+  sattr=$(echo "$csp" | tr ';' '\n' | grep -iE '^ *script-src-attr( |$)' | head -1)
+  if [ -n "$sattr" ]; then
+    if echo "$sattr" | grep -q "'unsafe-inline'"; then medio "CSP script-src-attr permite 'unsafe-inline' (onclick=/onerror= escritos no HTML rodam)"
+    elif echo "$sattr" | grep -q "'none'"; then ok "CSP script-src-attr 'none'"
+    else info "CSP script-src-attr:${sattr} (confira)"; fi
+  elif echo "$ss" | grep -q "'unsafe-inline'"; then baixo "CSP sem script-src-attr 'none': como o script-src aceita inline, onclick=/onerror= escritos no HTML também rodam"
+  else baixo "CSP sem script-src-attr 'none' (hoje herdado do script-src; deixar explícito, padrão Helmet)"; fi
 fi
 lm=$(hdr last-modified); [ -n "$lm" ] && baixo "Last-Modified da página inicial ($lm) mostra quando o sistema foi atualizado pela última vez"
 [ -n "$(hdr x-content-type-options)" ] && ok "X-Content-Type-Options" || baixo "sem X-Content-Type-Options: nosniff"
@@ -179,6 +187,13 @@ clk() { # prefixo da mensagem; usa o $T/cab atual. Vale o VALOR, não só a pres
 clk ""
 [ -n "$(hdr referrer-policy)" ] && ok "Referrer-Policy" || baixo "sem Referrer-Policy"
 [ -n "$(hdr permissions-policy)" ] && ok "Permissions-Policy" || baixo "sem Permissions-Policy"
+# cabeçalhos do padrão Helmet que costumam faltar (vale o VALOR, não só a presença)
+hx=$(hdr origin-agent-cluster | tr -d ' ')
+[ "$hx" = "?1" ] && ok "Origin-Agent-Cluster: ?1" || baixo "sem Origin-Agent-Cluster: ?1 (o navegador pode pôr a página no mesmo processo de outras do mesmo site)${hx:+ — veio: $hx}"
+hx=$(hdr x-permitted-cross-domain-policies | tr 'A-Z' 'a-z' | tr -d ' ')
+[ "$hx" = none ] && ok "X-Permitted-Cross-Domain-Policies: none" || baixo "sem X-Permitted-Cross-Domain-Policies: none (leitor de PDF/Flash antigo pode ler dados do site)${hx:+ — veio: $hx}"
+hx=$(hdr x-dns-prefetch-control | tr 'A-Z' 'a-z' | tr -d ' ')
+[ "$hx" = off ] && ok "X-DNS-Prefetch-Control: off" || baixo "sem X-DNS-Prefetch-Control: off (o navegador consulta o DNS dos links da página antes do clique)${hx:+ — veio: $hx}"
 [ -n "$(hdr x-powered-by)" ] && baixo "X-Powered-By revela a tecnologia: $(hdr x-powered-by)"
 sv=$(hdr server); [ -n "$sv" ] && echo "$sv" | grep -qE '[0-9]+\.[0-9]+' && baixo "Server revela versão: $sv"
 # cookies na página pública

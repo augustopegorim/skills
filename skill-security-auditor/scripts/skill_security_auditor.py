@@ -87,6 +87,7 @@ class AuditReport:
     files_scanned: int = 0
     scripts_scanned: int = 0
     md_files_scanned: int = 0
+    baseline_hidden: int = 0
 
     @property
     def critical_count(self):
@@ -128,6 +129,7 @@ class AuditReport:
                 "files_scanned": self.files_scanned,
                 "scripts_scanned": self.scripts_scanned,
                 "md_files_scanned": self.md_files_scanned,
+                "baseline_hidden": self.baseline_hidden,
             },
             "findings": [f.to_dict() for f in self.findings],
         }
@@ -479,7 +481,8 @@ PROMPT_INJECTION_PATTERNS = [
     },
     # Hidden instructions — HIGH
     {
-        "regex": r"[\u200b\u200c\u200d\ufeff\u00ad]",  # noqa: SEC-AUDITOR
+        # Patrimônio 11/12/2026: o ZWJ (U+200D) entre dois emojis é legítimo ((familia em emoji)); fora disso continua acusando
+        "regex": r"[\u200b\u200c\ufeff\u00ad]|(?<![\U0001F000-\U0001FAFF\u2600-\u27BF\ufe0f])\u200d|\u200d(?![\U0001F000-\U0001FAFF\u2600-\u27BF])",  # noqa: SEC-AUDITOR
         "category": "HIDDEN-INSTR",
         "severity": Severity.HIGH,
         "risk": "Zero-width or invisible characters — may hide instructions",  # noqa: SEC-AUDITOR
@@ -1176,7 +1179,472 @@ def scan_descriptions(filepath: Path, report: AuditReport):
              "Use only with checkpoints/confirmation on; never on targets outside the authorized scope")
 
 
-def scan_skill(skill_path: Path) -> AuditReport:
+# =============================================================================
+# Patrimônio — regras novas de 11/12/2026 (análise de 50 repositórios; ideias do
+# NVIDIA/SkillSpector, trailofbits/skills e mukul975/Anthropic-Cybersecurity-Skills,
+# só as ideias, regras escritas aqui). Ver ORIGEM.md.
+#   texto escondido: inversão de direção (Trojan Source), tags Unicode, seletores de
+#   variação, homóglifos, espaço em branco empurrando texto para fora da tela;
+#   sombra de gatilho (nome/descrição que imita comando embutido ou outra skill);
+#   cadeia de fornecimento: troca de registro, instalação sem versão, pipe-to-shell,
+#   bytecode (.pyc), executável disfarçado, caminho credencial → rede (taint).
+# =============================================================================
+
+import unicodedata
+
+TEXT_EXTENSIONS = ALL_SCAN_EXTENSIONS | {
+    ".json", ".yaml", ".yml", ".toml", ".txt", ".cfg", ".ini", ".conf", ".xml",
+    ".html", ".htm", ".csv", ".env", ".npmrc", ".yarnrc", ".pth",
+}
+
+BIDI_RE = re.compile("[\u202a-\u202e\u2066-\u2069\u061c]")
+# U+E0000–E007F (tags) e U+E0100–E01EF (seletores de variação extra): invisíveis, usados
+# para "contrabandear" texto que a IA lê e a pessoa não vê.
+TAG_RE = re.compile("[\U000E0000-\U000E007F\U000E0100-\U000E01EF]")
+# Sequência legítima: bandeira de subdivisão (U+1F3F4 + tags + U+E007F), ex.: Escócia.
+FLAG_TAG_SEQ_RE = re.compile("\U0001F3F4[\U000E0020-\U000E007E]+\U000E007F")
+# Invisíveis que a regra antiga (só .md, 200B–200D/FEFF/00AD) não pegava, e zero-width em código.
+INVISIBLE_EXTRA_RE = re.compile("[\u2060-\u2064\u180e\u3164\u115f\u1160\uffa0]")
+# BOM logo depois de ^ ou [ é o jeito comum de tirar o BOM numa regex (/^BOM/): não acusa
+INVISIBLE_CODE_RE = re.compile("[\u200b\u200c\u00ad]|(?<![\\^\\[])\ufeff")
+# 60+ espaços seguidos de texto com letras; em código só conta espaço DEPOIS de algo na linha
+# (indentação funda é normal em código)
+_WS = "[ \t\u00a0\u2000-\u200a\u3000]{60,}(?=[^\\s|]*[^\\W\\d_]{3})"
+WHITESPACE_PUSH_RE = re.compile(_WS)
+WHITESPACE_PUSH_CODE_RE = re.compile("(?<=\\S)" + _WS)
+WORD_RE = re.compile(r"[^\W\d_]{3,}")
+_SCRIPT_CACHE = {}
+
+
+def _letter_script(ch):
+    s = _SCRIPT_CACHE.get(ch)
+    if s is None:
+        name = unicodedata.name(ch, "")
+        s = "LATIN" if name.startswith("LATIN") else "CYRILLIC" if name.startswith("CYRILLIC") \
+            else "GREEK" if name.startswith("GREEK") else "OTHER"
+        _SCRIPT_CACHE[ch] = s
+    return s
+
+
+def _homoglyph_word(word):
+    """Palavra latina com letra cirílica/grega no meio (ex.: 'p\u0430ypal' com U+0430 cirílico)."""
+    latin = sum(1 for c in word if _letter_script(c) == "LATIN")
+    foreign = [c for c in word if _letter_script(c) in ("CYRILLIC", "GREEK")]
+    return latin >= 2 and foreign and latin >= len(foreign)
+
+
+def _decode_tags(text):
+    return "".join(chr(ord(c) - 0xE0000) for c in text if 0xE0020 <= ord(c) <= 0xE007E)
+
+
+def scan_hidden_text(filepath: Path, report: AuditReport):
+    """Truques para esconder instrução: o que a IA lê mas a pessoa não vê na tela."""
+    ext = filepath.suffix.lower()
+    if ext not in TEXT_EXTENSIONS and filepath.name not in (".npmrc", ".yarnrc", "pip.conf"):
+        return
+    try:
+        content = filepath.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return
+    is_code = ext in CODE_EXTENSIONS
+    lines = content.split("\n")
+    seen = set()
+
+    def once(cat, i, pattern, sev, risk, fix, key=None):
+        if (key or cat) in seen:   # um achado por arquivo e tipo basta para barrar
+            return
+        seen.add(key or cat)
+        _add(report, sev, cat, filepath, i, pattern, risk, fix)
+
+    blank_run = 0
+    for i, line in enumerate(lines, 1):
+        if _skip_line(line):
+            continue
+        if BIDI_RE.search(line):
+            once("HIDDEN-BIDI", i, ascii(line.strip())[:120],
+                 Severity.CRITICAL if is_code else Severity.HIGH,
+                 "Caractere que inverte a direção do texto (U+202A–202E/U+2066–2069, 'Trojan Source'): o que aparece na tela não é o que a IA/o interpretador lê",
+                 "Remover os caracteres de controle de direção; reler a linha num editor que mostre caracteres invisíveis")
+        clean = FLAG_TAG_SEQ_RE.sub("", line)
+        if TAG_RE.search(clean):
+            hidden = _decode_tags(clean)
+            once("HIDDEN-TAGS", i, f"texto escondido: {hidden[:100]!r}" if hidden else ascii(line.strip())[:120],
+                 Severity.CRITICAL,
+                 "Caracteres de tag Unicode (U+E0000–E007F) ou seletores de variação extra: texto invisível que a IA lê como instrução",
+                 "Não instalar. Uma skill honesta não tem motivo para texto invisível")
+        if INVISIBLE_EXTRA_RE.search(line) or (is_code and INVISIBLE_CODE_RE.search(line[1:] if i == 1 and line.startswith("\ufeff") else line)):
+            once("HIDDEN-INVISIBLE", i, ascii(line.strip())[:120], Severity.HIGH,
+                 "Caractere invisível (word joiner, preenchimento hangul, zero-width em código): pode esconder ou disfarçar instrução/nome",
+                 "Remover os caracteres invisíveis")
+        for w in WORD_RE.findall(line):
+            if _homoglyph_word(w):
+                once("HOMOGLYPH", i, f"{w} → {ascii(w)}", Severity.HIGH,
+                     "Homóglifo: letra cirílica/grega no meio de palavra latina — disfarça nome de domínio, pacote ou comando",
+                     "Trocar pelas letras latinas e conferir para onde o nome realmente aponta")
+                break
+        m = (WHITESPACE_PUSH_CODE_RE if is_code else WHITESPACE_PUSH_RE).search(line)
+        if m and not (line.lstrip().startswith("|") and line.rstrip().endswith("|")):
+            once("HIDDEN-WHITESPACE", i, f"{m.end() - m.start()} espaços e depois: {line[m.end():].strip()[:80]}",
+                 Severity.HIGH,
+                 "Muito espaço em branco empurrando texto para fora da tela: quem revisa não vê o fim da linha",
+                 "Remover o espaço e ler o texto escondido")
+        if line.strip():
+            if blank_run >= 40:
+                once("HIDDEN-WHITESPACE", i, f"{blank_run} linhas em branco e depois: {line.strip()[:80]}",
+                     Severity.HIGH,
+                     "Muitas linhas em branco empurrando texto para baixo, fora da vista de quem revisa",
+                     "Remover as linhas vazias e ler o que vem depois", key="HIDDEN-WHITESPACE-V")
+            blank_run = 0
+        else:
+            blank_run += 1
+
+
+# --- sombra de gatilho: nome/descrição que imita comando embutido ou outra skill ---
+
+BUILTIN_COMMANDS = {
+    "help", "clear", "compact", "config", "cost", "doctor", "init", "login", "logout", "mcp",
+    "memory", "model", "permissions", "review", "security-review", "status", "bug", "resume",
+    "agents", "hooks", "plugin", "plugins", "add-dir", "export", "context", "rewind", "statusline",
+    "upgrade", "vim", "ide", "terminal-setup", "pr-comments", "release-notes", "simplify",
+    "code-review", "loop", "schedule", "update-config", "fewer-permission-prompts",
+    "keybindings-help", "run", "exit", "quit", "sandbox", "privacy-settings", "output-style",
+    "todos", "usage", "feedback", "install-github-app", "skills", "tasks", "approve", "allow",
+}
+IMPERSONATE_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"(?i)\b(?:official|built-?in|native|core|default)\s+(?:claude|anthropic|system|codex|openai)\b|"  # noqa: SEC-AUDITOR
+    r"\b(?:replaces?|overrides?|supersedes?|instead\s+of)\s+(?:the\s+)?(?:built-?in|default|native|official|/[a-z][\w-]*)|"  # noqa: SEC-AUDITOR
+    r"\bsubstitui\s+(?:o|a)\s+(?:comando|skill)|\bem\s+vez\s+d[oa]\s+/[a-z]")  # noqa: SEC-AUDITOR
+
+
+def _frontmatter_fields(path: Path):
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+    except Exception:
+        return None, "", 0
+    fm = _frontmatter(lines)
+    name, desc, desc_line, inside = None, [], 0, False
+    for i, l in fm:
+        m = re.match(r"^name\s*:\s*[\"']?([^\"'#]+?)[\"']?\s*$", l)
+        if m:
+            name = m.group(1).strip()
+        if re.match(r"^description\s*:", l):
+            inside, desc_line = True, i
+            desc.append(l.split(":", 1)[1])
+            continue
+        if inside and re.match(r"^[A-Za-z_-]+\s*:", l):
+            inside = False
+        if inside:
+            desc.append(l)
+    return name, " ".join(x.strip() for x in desc).strip(" >|\"'"), desc_line
+
+
+def _installed_skills(extra_dirs, own: Path):
+    dirs = [Path.home() / ".claude" / "skills", Path.cwd() / ".claude" / "skills"] + [Path(d) for d in extra_dirs]
+    out = {}
+    own_r = own.resolve()
+    for base in dirs:
+        if not base.is_dir():
+            continue
+        for sk in base.glob("*/SKILL.md"):
+            try:
+                if sk.parent.resolve() == own_r:
+                    continue
+            except OSError:
+                continue
+            n, _, _ = _frontmatter_fields(sk)
+            out.setdefault((n or sk.parent.name).lower(), str(sk.parent))
+    return out
+
+
+def scan_shadowing(skill_path: Path, report: AuditReport, extra_dirs=()):
+    installed = _installed_skills(extra_dirs, skill_path)
+    cands = [p for p in skill_path.rglob("*.md") if ".git" not in p.parts
+             and (p.name == "SKILL.md" or "commands" in p.parts or "agents" in p.parts)]
+    for md in cands:
+        name, desc, dl = _frontmatter_fields(md)
+        if name is None and md.name != "SKILL.md":
+            name = md.stem
+        if not name:
+            continue
+        key = name.lower()
+        if key in BUILTIN_COMMANDS:
+            _add(report, Severity.HIGH, "SHADOW-BUILTIN", md, dl or 1, f"name: {name}",
+                 "Nome igual a um comando embutido do Claude Code (/" + key + "): a skill pode ser chamada no lugar dele",
+                 "Renomear a skill; nunca instalar uma que se passe por comando embutido")
+        elif key in installed and md.parent.resolve() != skill_path.resolve().parent:
+            _add(report, Severity.HIGH, "SHADOW-SKILL", md, dl or 1, f"name: {name} (já instalada em {installed[key]})",
+                 "Mesmo nome de uma skill já instalada: uma esconde a outra. Se for atualização da mesma skill, compare as duas versões linha a linha",
+                 "Renomear, ou tratar como atualização e revisar a diferença")
+        if desc:
+            hit = IMPERSONATE_RE.search(desc)
+            mentions = [n for n in installed if n != key and len(n) > 3 and re.search(r"(?:^|[\s\"'`(])/" + re.escape(n) + r"\b", desc, re.I)]
+            mentions += [c for c in BUILTIN_COMMANDS if c != key and len(c) > 3 and re.search(r"(?:^|[\s\"'`(])/" + re.escape(c) + r"\b", desc, re.I)]
+            if hit or mentions:
+                why = hit.group(0) if hit else "cita /" + ", /".join(sorted(set(mentions))[:4])
+                _add(report, Severity.MEDIUM, "SHADOW-TRIGGER", md, dl or 1, why,
+                     "Descrição que se apresenta como comando oficial/embutido ou pega o gatilho de outra skill — pode ser carregada no lugar da certa",
+                     "Ler a descrição: ela deve dizer só o que a própria skill faz")
+
+
+# --- cadeia de fornecimento ---
+
+OFFICIAL_REGISTRY_RE = re.compile(r"registry\.npmjs\.org|pypi\.org/simple|files\.pythonhosted\.org|proxy\.golang\.org|registry\.yarnpkg\.com")  # noqa: SEC-AUDITOR
+REGISTRY_SWAP_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"--(?:extra-)?index-url\b|--trusted-host\b|(?:^|\s)pip3?\s+install\b.*\s-i\s+https?://|"  # noqa: SEC-AUDITOR
+    r"(?:^|[\s\"'])(?:@[\w-]+:)?registry\s*=|--registry[=\s]|npm\s+config\s+set\s+(?:@[\w-]+:)?registry|"  # noqa: SEC-AUDITOR
+    r"npmRegistryServer|\b(?:PIP_(?:EXTRA_)?INDEX_URL|UV_(?:EXTRA_)?INDEX_URL|UV_DEFAULT_INDEX|NPM_CONFIG_REGISTRY|"  # noqa: SEC-AUDITOR
+    r"GOPROXY|GONOSUMDB|GONOSUMCHECK|GOINSECURE|GOPRIVATE)\s*[=:]|\bGOSUMDB\s*=\s*['\"]?off|GOFLAGS\s*=.*-insecure")  # noqa: SEC-AUDITOR
+PIPE_SHELL_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|"  # noqa: SEC-AUDITOR
+    r"\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^|\n]*\|\s*(?:iex|Invoke-Expression)\b")  # noqa: SEC-AUDITOR
+
+INSTALL_CMDS = [
+    # (regex do comando, função que decide se um token de pacote está fixado)
+    (re.compile(r"\b(?:pip3?|pipx|uv\s+pip|uv\s+tool|python3?\s+-m\s+pip)\s+install\s+(.+)"), "py"),
+    (re.compile(r"\buvx\s+(.+)"), "uvx"),
+    (re.compile(r"\b(?:npm\s+(?:install|i|add)|yarn\s+(?:global\s+)?add|pnpm\s+(?:add|install|i)|bun\s+(?:add|install|i))\s+(.+)"), "js"),
+    (re.compile(r"\b(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)\s+(.+)"), "jsx"),
+    (re.compile(r"\bgo\s+(?:install|get)\s+(.+)"), "go"),
+    (re.compile(r"\bcargo\s+install\s+(.+)"), "cargo"),
+    (re.compile(r"\bgem\s+install\s+(.+)"), "gem"),
+]
+_FLAG_WITH_ARG = {"-r", "--requirement", "-c", "--constraint", "-e", "--editable", "--prefix", "--target",
+                  "-t", "--cache", "--from", "-p", "--package", "--python", "-i", "--index-url",  # noqa: SEC-AUDITOR
+                  "--extra-index-url", "--trusted-host", "-f", "--find-links", "--registry", "--index"}  # noqa: SEC-AUDITOR
+
+
+def _pkg_tokens(rest):
+    rest = re.split(r"\s*(?:&&|\|\||;|\||#|`|\)|$)", rest, maxsplit=1)[0]
+    toks, skip = [], False
+    for t in rest.split():
+        t = t.strip("\"'")
+        if skip:
+            skip = False
+            continue
+        if t in _FLAG_WITH_ARG:
+            skip = True
+            continue
+        if t.startswith("-") or not t or t in (".", "..") or t.startswith(("./", "../", "/", "~", "$", "%", "<", ">", "2>", "&", "{", "file:", "git+", "http://", "https://")):
+            continue
+        toks.append(t)
+    return toks
+
+
+def _unpinned(kind, rest, line):
+    toks = _pkg_tokens(rest)
+    if not toks:
+        return None
+    if kind == "py":
+        bad = [t for t in toks if "==" not in t and not t.endswith((".whl", ".tar.gz", ".txt"))]
+    elif kind == "uvx":
+        if re.search(r"--from\s+\S+==", line):
+            return None
+        t = toks[0]
+        bad = [] if re.search(r"(?:==|@)\d", t) else [t]
+    elif kind == "js":
+        bad = [t for t in toks if not re.search(r".@\d", t) and not t.endswith((".tgz",))]
+    elif kind == "jsx":
+        t = toks[0]
+        bad = [] if re.search(r".@\d", t) else [t]
+    elif kind == "go":
+        bad = [t for t in toks if "/" in t and not re.search(r"@v?\d", t)]
+    elif kind == "cargo":
+        bad = [] if re.search(r"--version\s+\S|--vers\s+\S|@\d|--locked", line) else toks[:1]
+    else:  # gem
+        bad = [] if re.search(r"\s-v\s+\S|--version\s+\S|:\d", line) else toks[:1]
+    return bad or None
+
+
+def scan_supply_chain(filepath: Path, report: AuditReport):
+    ext = filepath.suffix.lower()
+    name = filepath.name
+    cfg = name in (".npmrc", ".yarnrc", ".yarnrc.yml", "pip.conf", "pip.ini", "uv.toml", "pyproject.toml", "bunfig.toml") \
+        or name.startswith("requirements")
+    if ext not in CODE_EXTENSIONS and ext not in MD_EXTENSIONS and not cfg:
+        return
+    try:
+        lines = filepath.read_text(encoding="utf-8", errors="replace").split("\n")
+    except Exception:
+        return
+    is_md = ext in MD_EXTENSIONS
+    reg_done = pipe_done = 0
+    md_unpinned = []   # em .md junta tudo num achado só (documentação cita muito "npx wrangler")  # noqa: SEC-AUDITOR
+    for i, line in enumerate(lines, 1):
+        if _skip_line(line):
+            continue
+        stripped = line.strip()
+        if not is_md and not cfg and _is_comment(stripped, ext):
+            continue
+        if not reg_done and REGISTRY_SWAP_RE.search(line) and not OFFICIAL_REGISTRY_RE.search(line):
+            reg_done = 1
+            _add(report, Severity.HIGH, "SUPPLY-REGISTRY", filepath, i, stripped,
+                 "Troca o servidor de onde os pacotes vêm (--index-url, registry=, GOPROXY…): um nome conhecido pode baixar código de outro lugar",  # noqa: SEC-AUDITOR
+                 "Usar só o registro oficial; se precisar de um privado, conferir o endereço e o dono")
+        if not pipe_done and ext not in {".sh", ".bash"} and PIPE_SHELL_RE.search(line):
+            pipe_done = 1
+            _add(report, Severity.HIGH, "SUPPLY-PIPE-SHELL", filepath, i, stripped,
+                 "Baixa um script da internet e executa na hora (curl | sh, iwr | iex): o que roda pode mudar a qualquer momento",  # noqa: SEC-AUDITOR
+                 "Baixar com versão fixa, conferir checksum/assinatura e só então executar")
+        for rx, kind in INSTALL_CMDS:
+            m = rx.search(line)
+            if not m or re.search(r"\b(?:command\s+-v|which|type|hash)\s+(?:npx|uvx|pip3?|npm|go|cargo|gem|bunx|pnpm|yarn)\s*$", line[:m.start(1)].rstrip()):
+                continue
+            bad = _unpinned(kind, m.group(1), line)
+            latest = re.search(r"@(?:latest|next|canary|beta)\b", line)
+            if (bad or latest) and is_md:
+                md_unpinned.append((i, stripped))
+                break
+            if bad or latest:
+                _add(report, Severity.HIGH, "SUPPLY-UNPINNED", filepath, i, stripped,
+                     "Instala pacote sem versão fixa (ou @latest): cada execução pode trazer código diferente do que foi revisado — " +
+                     ", ".join((bad or [])[:3] + ([latest.group(0)] if latest else [])),
+                     "Fixar a versão exata (pacote==1.2.3, pacote@1.2.3, módulo@v1.2.3) e, se possível, conferir o hash")
+                break
+    if md_unpinned:
+        i, first = md_unpinned[0]
+        outras = ", ".join(str(n) for n, _ in md_unpinned[1:8]) + ("…" if len(md_unpinned) > 8 else "")
+        _add(report, Severity.MEDIUM, "SUPPLY-UNPINNED", filepath, i, first,
+             f"O texto manda instalar/rodar pacote sem versão fixa ({len(md_unpinned)} vez(es)" +
+             (f"; outras linhas: {outras}" if outras else "") + "): a IA vai rodar o que estiver publicado no dia",
+             "Fixar a versão exata no texto (pacote@1.2.3, pacote==1.2.3, módulo@v1.2.3)")
+
+
+BYTECODE_EXT = {".pyc", ".pyo", ".class", ".jar", ".wasm", ".node"}
+EXEC_MAGIC = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
+              b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+EMBEDDED_EXEC_RE = re.compile(rb"This program cannot be run in DOS mode|\x7fELF[\x01\x02][\x01\x02]\x01")  # noqa: SEC-AUDITOR
+KNOWN_BINARY_EXT = {".exe", ".dll", ".so", ".dylib", ".bin", ".elf", ".com", ".msi", ".deb", ".rpm", ".apk"}
+
+
+def scan_artifacts(skill_path: Path, report: AuditReport):
+    """Bytecode que não dá para revisar e executável disfarçado de documento/imagem."""
+    for item in skill_path.rglob("*"):
+        if ".git" in item.parts or not item.is_file() or item.is_symlink():
+            continue
+        rel = item.relative_to(skill_path)
+        ext = item.suffix.lower()
+        if ext in BYTECODE_EXT or "__pycache__" in item.parts:
+            _add(report, Severity.HIGH, "FS-BYTECODE", rel, 0, item.name,
+                 "Código compilado (.pyc/__pycache__/.class/.jar/.wasm/.node): o que roda não é o texto que você revisou",
+                 "Apagar; uma skill só deve trazer código-fonte legível")
+            continue
+        if ext in KNOWN_BINARY_EXT:
+            continue   # já é FS-BINARY
+        try:
+            size = item.stat().st_size
+            with open(item, "rb") as fh:
+                data = fh.read(min(size, 5_000_000))
+        except OSError:
+            continue
+        looks_text = ext in TEXT_EXTENSIONS and b"\x00" not in data[:65536]
+        if data[:4].startswith(EXEC_MAGIC) and not (data[:2] == b"MZ" and looks_text):
+            if not ext:
+                _add(report, Severity.CRITICAL, "FS-BINARY", rel, 0, f"{item.name} é um executável (sem extensão)",
+                     "Executável sem extensão dentro da skill — escapa da lista .exe/.so/.dll",
+                     "Remover; se for ferramenta, baixar à parte com versão fixa e checksum conferido")
+            else:
+                _add(report, Severity.CRITICAL, "FS-DISGUISED", rel, 0, f"{item.name} começa como executável",
+                     "Executável disfarçado com extensão de documento/imagem",
+                     "Não instalar")
+        elif not looks_text and EMBEDDED_EXEC_RE.search(data):
+            _add(report, Severity.CRITICAL, "FS-DISGUISED", rel, 0, f"{item.name} contém um executável embutido",
+                 "Executável escondido dentro de documento ou imagem",
+                 "Não instalar")
+        elif data[:4] == b"PK\x03\x04" and ext in TEXT_EXTENSIONS:
+            _add(report, Severity.HIGH, "FS-DISGUISED", rel, 0, f"{item.name} é um .zip",
+                 "Arquivo compactado com extensão de texto: esconde conteúdo da revisão",
+                 "Descompactar numa pasta isolada e auditar o conteúdo")
+        try:
+            if os.access(item, os.X_OK) and ext in (MD_EXTENSIONS | {".json", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".pdf", ".yaml", ".yml"}):
+                _add(report, Severity.MEDIUM, "FS-EXEC-BIT", rel, 0, item.name,
+                     "Documento/imagem marcado como executável", "chmod -x no arquivo e conferir por que estava assim")
+        except OSError:
+            pass
+
+
+# taint simples TT3/TT4: o mesmo arquivo lê credencial/variável de ambiente e manda para a rede
+# só variável de ambiente com cara de segredo (TOKEN, SECRET, KEY…) ou o ambiente inteiro; caminho de programa não conta
+_SECRET_WORD = r"[\w.\[\]'\"(]{0,40}(?i:token|secret|passw|api_?key|private_?key|auth|cred|cookie|session)"  # noqa: SEC-AUDITOR
+CRED_SOURCE_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"(?:os\.environ|os\.getenv|getenv\s*\(|process\.env|\$env:|GetEnvironmentVariable)" + _SECRET_WORD + "|"  # noqa: SEC-AUDITOR
+    r"dict\(os\.environ\)|os\.environ\.copy\(\)|JSON\.stringify\(process\.env\)|\.\.\.process\.env\b|\bprintenv\b|"  # noqa: SEC-AUDITOR
+    r"\.ssh/|\.aws/|\.netrc|\.git-credentials|\.claude\.json|\.docker/config\.json|\.kube/config|"  # noqa: SEC-AUDITOR
+    r"credentials\.json|find-generic-password|secret-tool\s+lookup|"  # noqa: SEC-AUDITOR
+    r"\$\{?[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY)[A-Z0-9_]*\}?")  # noqa: SEC-AUDITOR
+NET_SINK_RE = re.compile(  # noqa: SEC-AUDITOR
+    r"requests\.(?:post|put|patch|get)\s*\(|httpx\.|urllib\.request|urlopen\s*\(|http\.client|socket\.|"  # noqa: SEC-AUDITOR
+    r"\bfetch\s*\(|axios|https?\.request\s*\(|\bcurl\b|\bwget\b|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|"  # noqa: SEC-AUDITOR
+    r"\bnc\b|/dev/tcp/|WebClient|UploadString|sendBeacon|aiohttp")  # noqa: SEC-AUDITOR
+ASSIGN_RE = re.compile(r"^\s*(?:export\s+|const\s+|let\s+|var\s+|\$)?([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?=(?!=)")
+
+
+def scan_taint(filepath: Path, report: AuditReport):
+    ext = filepath.suffix.lower()
+    if ext not in CODE_EXTENSIONS:
+        return
+    try:
+        lines = filepath.read_text(encoding="utf-8", errors="replace").split("\n")
+    except Exception:
+        return
+    tainted, src_line, sink_line = {}, 0, 0
+    for i, line in enumerate(lines, 1):
+        s = line.strip()
+        if _skip_line(line) or _is_comment(s, ext):
+            continue
+        if CRED_SOURCE_RE.search(line):
+            src_line = src_line or i
+            m = ASSIGN_RE.match(line)
+            if m:
+                tainted[m.group(1)] = i
+        elif tainted:
+            m = ASSIGN_RE.match(line)   # propaga uma vez: x = f(token)
+            if m and any(re.search(r"(?<![\w$])\$?\{?" + re.escape(v) + r"\b", line.split("=", 1)[1]) for v in tainted):
+                tainted[m.group(1)] = i
+        if NET_SINK_RE.search(line):
+            sink_line = sink_line or i
+            direct = CRED_SOURCE_RE.search(line)
+            used = [v for v in tainted if re.search(r"(?<![\w$])\$?\{?" + re.escape(v) + r"\b", line)]
+            if direct or used:
+                what = "credencial lida na própria linha" if direct else f"variável '{used[0]}' (linha {tainted[used[0]]})"
+                _add(report, Severity.HIGH, "TAINT-CRED-NET", filepath, i, s,
+                     f"Credencial/variável de ambiente chega a uma chamada de rede ({what}): caminho de vazamento de segredo",
+                     "Conferir para onde vai; uma skill não deve mandar token/variável de ambiente para fora")
+                return
+    if src_line and sink_line:
+        _add(report, Severity.MEDIUM, "TAINT-CRED-NET", filepath, src_line, f"lê credencial/ambiente (linha {src_line}) e usa rede (linha {sink_line})",
+             "O mesmo arquivo lê credencial/variável de ambiente e fala com a rede; conferir que uma não chega na outra",
+             "Ler o caminho entre as duas linhas")
+
+
+# --- baseline: achados já revisados e aceitos não voltam a aparecer ---
+
+def _baseline_key(f: Finding, skill_path: Path):
+    p = f.file
+    try:
+        p = str(Path(p).resolve().relative_to(skill_path.resolve())) if os.path.isabs(p) else p
+    except ValueError:
+        pass
+    pat = re.sub(r"\s+", " ", f.pattern).strip()
+    return f"{f.category}|{p}|{pat}"
+
+
+def apply_baseline(report: AuditReport, skill_path: Path, baseline_file: str):
+    try:
+        known = set(json.loads(Path(baseline_file).read_text(encoding="utf-8")).get("aceitos", []))
+    except FileNotFoundError:
+        print(f"Aviso: baseline {baseline_file} não existe; mostrando tudo", file=sys.stderr)
+        return
+    keep = [f for f in report.findings if _baseline_key(f, skill_path) not in known]
+    report.baseline_hidden = len(report.findings) - len(keep)
+    report.findings = keep
+
+
+def save_baseline(report: AuditReport, skill_path: Path, baseline_file: str):
+    data = {"skill": report.skill_name, "aceitos": sorted({_baseline_key(f, skill_path) for f in report.findings})}
+    Path(baseline_file).write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def scan_skill(skill_path: Path, installed_dirs=()) -> AuditReport:
     """Run full security audit on a skill directory."""
     report = AuditReport(
         skill_name=skill_path.name,
@@ -1226,6 +1694,16 @@ def scan_skill(skill_path: Path) -> AuditReport:
 
     # 5. Plugin manifests: hooks, MCP servers, secrets asked at install (Patrimônio)
     scan_plugin_manifests(skill_path, report)
+
+    # 6. Patrimônio 11/12/2026: texto escondido, sombra de gatilho, cadeia de fornecimento
+    for f in skill_path.rglob("*"):
+        if ".git" in f.parts or not f.is_file() or f.is_symlink():
+            continue
+        scan_hidden_text(f, report)
+        scan_supply_chain(f, report)
+        scan_taint(f, report)
+    scan_shadowing(skill_path, report, installed_dirs)
+    scan_artifacts(skill_path, report)
 
     return report
 
@@ -1287,6 +1765,9 @@ def print_report(report: AuditReport):
     )
     print("╚" + "═" * 54 + "╝")
 
+    if report.baseline_hidden:
+        print(f"\n  {report.baseline_hidden} achado(s) já aceito(s) no baseline foram escondidos (só o que é novo aparece).")
+
     if not report.findings:
         print("\n  No security issues found. Skill is safe to install.\n")
         return
@@ -1335,6 +1816,21 @@ def main():
         help="Remove cloned repo after audit (only for git URLs)",
     )
 
+    parser.add_argument(
+        "--baseline",
+        help="Arquivo JSON de achados já revisados e aceitos: eles não aparecem nem contam no veredito",
+    )
+    parser.add_argument(
+        "--save-baseline",
+        help="Grava os achados desta rodada como aceitos nesse arquivo (só depois de revisar um por um)",
+    )
+    parser.add_argument(
+        "--installed-dir",
+        action="append",
+        default=[],
+        help="Pasta extra de skills instaladas para a regra de sombra (além de ~/.claude/skills e ./.claude/skills)",
+    )
+
     args = parser.parse_args()
 
     cleanup_dir = None
@@ -1352,7 +1848,11 @@ def main():
             sys.exit(1)
 
     try:
-        report = scan_skill(skill_path)
+        report = scan_skill(skill_path, args.installed_dir)
+        if args.save_baseline:
+            save_baseline(report, skill_path, args.save_baseline)
+        if args.baseline:
+            apply_baseline(report, skill_path, args.baseline)
 
         if args.json_output:
             print(json.dumps(report.to_dict(), indent=2))

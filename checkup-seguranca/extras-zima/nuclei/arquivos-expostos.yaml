@@ -1,0 +1,47 @@
+id: patrimonio-arquivos-expostos
+
+info:
+  name: Patrimônio - arquivos do servidor expostos (.git, .env, compose, banco, lockfile)
+  author: pegorim
+  severity: high
+  description: |
+    Regressão da casa: nenhum destes arquivos pode ser baixado do site. Hoje todos dão 404.
+    Confere o CONTEÚDO (não só o código 200), para não confundir com página de "não encontrado".
+  tags: patrimonio,casa,exposure
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/.git/HEAD"
+      - "{{BaseURL}}/.git/config"
+      - "{{BaseURL}}/.env"
+      - "{{BaseURL}}/.env.example"
+      - "{{BaseURL}}/docker-compose.yml"
+      - "{{BaseURL}}/docker-compose.zima.yml"
+      - "{{BaseURL}}/Dockerfile"
+      - "{{BaseURL}}/package.json"
+      - "{{BaseURL}}/package-lock.json"
+      - "{{BaseURL}}/data/patrimonio.db"
+      - "{{BaseURL}}/patrimonio.db"
+      - "{{BaseURL}}/server.js.map"
+      - "{{BaseURL}}/app.js.map"
+    stop-at-first-match: false
+    max-size: 65536
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: regex
+        part: body
+        condition: or
+        regex:
+          - "ref: refs/heads/"
+          - "\\[core\\]"
+          - "(?m)^(MASTER_KEY|APP_PASSWORD|PUBLIC_URL|CONTROL_SIGN_KEY|[A-Z][A-Z0-9_]{2,})="
+          - "(?m)^services:"
+          - "(?m)^FROM [a-z]"
+          - "\"lockfileVersion\""
+          - "\"dependencies\"\\s*:"
+          - "SQLite format 3"
+          - "\"mappings\"\\s*:"

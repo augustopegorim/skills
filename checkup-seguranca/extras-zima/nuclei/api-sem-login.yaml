@@ -1,0 +1,27 @@
+id: patrimonio-api-sem-login
+
+info:
+  name: Patrimônio - API sem sessão tem de responder 401
+  author: pegorim
+  severity: high
+  description: |
+    Regressão da casa: sem cookie de sessão, toda rota de dados da API responde 401 ("Sessão expirada. Faça login.").
+    Qualquer outra resposta (200, 302, 500...) é suspeita: rota que escapou do login. Só GET, sem login, sem enviar dado.
+  tags: patrimonio,casa,auth
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/api/me"
+      - "{{BaseURL}}/api/items"
+      - "{{BaseURL}}/api/clients"
+      - "{{BaseURL}}/api/tickets"
+      - "{{BaseURL}}/api/users"
+      - "{{BaseURL}}/api/finance/summary"
+      - "{{BaseURL}}/api/monitor/agents"
+    stop-at-first-match: false
+    matchers:
+      - type: dsl
+        name: nao-deu-401
+        dsl:
+          - "status_code != 401"

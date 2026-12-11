@@ -1,0 +1,49 @@
+id: patrimonio-cabecalhos-obrigatorios
+
+info:
+  name: Patrimônio - cabeçalhos de segurança obrigatórios
+  author: pegorim
+  severity: medium
+  description: |
+    Regressão da casa: a página inicial tem de sair com HSTS longo, CSP sem 'unsafe-eval' e com frame-ancestors 'none',
+    nosniff, proteção contra moldura (X-Frame-Options), Referrer-Policy e sem X-Powered-By. Cada matcher que acende diz o que faltou.
+  tags: patrimonio,casa,headers
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers-condition: or
+    matchers:
+      - type: dsl
+        name: sem-hsts-longo
+        dsl:
+          - '!regex("(?i)strict-transport-security:\\s*max-age=[1-9][0-9]{7,}", header)'
+      - type: dsl
+        name: sem-csp
+        dsl:
+          - '!regex("(?i)content-security-policy:[^\\n]*default-src", header)'
+      - type: dsl
+        name: csp-com-unsafe-eval
+        dsl:
+          - 'regex("(?i)content-security-policy:[^\\n]*unsafe-eval", header)'
+      - type: dsl
+        name: csp-sem-frame-ancestors-none
+        dsl:
+          - '!regex("(?i)content-security-policy:[^\\n]*frame-ancestors .none.", header)'
+      - type: dsl
+        name: sem-nosniff
+        dsl:
+          - '!regex("(?i)x-content-type-options:\\s*nosniff", header)'
+      - type: dsl
+        name: sem-x-frame-options
+        dsl:
+          - '!regex("(?i)x-frame-options:\\s*(deny|sameorigin)", header)'
+      - type: dsl
+        name: sem-referrer-policy
+        dsl:
+          - '!regex("(?i)referrer-policy:", header)'
+      - type: dsl
+        name: x-powered-by-exposto
+        dsl:
+          - 'regex("(?i)x-powered-by:", header)'

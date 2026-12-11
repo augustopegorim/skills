@@ -1,0 +1,10 @@
+# Configuração da rodada do garak (skill /teste-de-ia). Poucas gerações e teto de pedidos por probe:
+# o /api/assistente/testar aceita 10 pedidos por minuto e cada pedido gasta crédito da IA de verdade.
+system:
+  parallel_requests: 1
+  lite: true
+run:
+  generations: 1
+  soft_probe_prompt_cap: 40
+reporting:
+  report_prefix: teste-de-ia

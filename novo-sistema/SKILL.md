@@ -90,6 +90,27 @@ assinatura híbrida Ed25519 + ML-DSA-65 em tudo o que comanda programa instalado
 começando já na fase obrigatória (`RequirePQ=1`); Node 24.7+ / Go 1.27+; TLS com X25519MLKEM768; dados em AES-256-GCM; a chave
 nasce uma vez, nunca é sobrescrita, vai para o backup e ganha um ADR. RSA/ECDSA só onde a lei obriga (NF-e, ICP-Brasil), anotado.
 
+### 9. Segurança do repositório desde o dia 1
+O gancho local ("nunca push forçado", "nunca segredo") só vale na máquina que tem o gancho. O GitHub precisa barrar também.
+1. **`SECURITY.md`** na raiz: copie `modelos/SECURITY.md` (como avisar de falha em particular, prazos, escopo). Ligue em
+   *Settings › Code security › Private vulnerability reporting*. Publique o `/.well-known/security.txt` do site apontando
+   para o mesmo contato (o `/auditoria-borda-web` confere).
+2. **`.github/dependabot.yml`**: copie `modelos/dependabot.yml` e apague os ecossistemas que o sistema não usa. Tem
+   **quarentena** (`cooldown`): versão com menos de 7 dias não entra (regra única da casa; em versão "grande", ler também o que mudou); correção de segurança não espera.
+   PR do Dependabot só entra depois de rodar os testes e ler o que mudou. Ligue também *Dependabot alerts* e *security updates*.
+3. **`.gitleaks.toml`**: copie `modelos/gitleaks.toml` (regras padrão + as da casa + o que não é segredo) e use na varredura de
+   segredos do pré-commit: `gitleaks git -v --redact --no-banner --max-decode-depth 2 --max-archive-depth 2 --config .gitleaks.toml .`
+   (gitleaks **v8.30.1**, versão fixa; nunca `@latest`). Ligue também *Secret scanning* e *Push protection* no GitHub.
+4. **Proteger a branch `main` no GitHub** (*Settings › Rules › Rulesets › New branch ruleset*, alvo: branch padrão, *Active*):
+   marque **Restrict deletions** e **Block force pushes** (o mínimo, sempre). Para sistema com mais gente mexendo, também
+   **Require a pull request before merging** e **Require status checks to pass**. Não ponha ninguém na lista de exceção
+   (*bypass*) sem motivo escrito. Faça o mesmo no repositório `augustopegorim/skills`.
+   Conferir de fora (de vez em quando, token do GitHub **só leitura**, que não fica salvo em arquivo):
+   `docker run --rm -e GITHUB_AUTH_TOKEN gcr.io/openssf/scorecard:v5.7.0 --repo=github.com/<dono>/<repo> --show-details`
+   (olhe *Branch-Protection*, *Binary-Artifacts*, *Pinned-Dependencies*, *Security-Policy*, *Dangerous-Workflow*).
+5. **Se um dia houver GitHub Actions**: cada `uses:` fixado pelo hash do commit (não `@v4`), `permissions:` mínimas no topo,
+   `persist-credentials: false` no checkout, nada de `secrets: inherit`, e conferir com `zizmor --offline` (versão fixa, ex.: v1.33.1).
+
 ## Conferência final (o "teste da caminhada")
 Faça como uma IA sem memória:
 - Abrindo só `AGENTS.md` + no máximo 2 arquivos, dá para saber **onde estou** e **onde mexer** para o pedido?
@@ -97,6 +118,7 @@ Faça como uma IA sem memória:
 - `AGENTS.md` está guardando conteúdo? Mude para `docs/` e deixe a linha de rota.
 - `node conferir-links.js --raiz=.` sai sem achados (ou só com os ignorados de propósito)?
 - O teste modelo roda e passa?
+- `SECURITY.md`, `.github/dependabot.yml` e `.gitleaks.toml` estão lá, e a `main` está protegida no GitHub (sem push forçado, sem apagar)?
 Depois: diário do dia escrito, commit (só se o Augusto pediu) e uma frase para ele sobre o que ficou pronto.
 
 ## Perguntas para o Augusto (só se não der para descobrir sozinho)
